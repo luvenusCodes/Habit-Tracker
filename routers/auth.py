@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import secrets
@@ -20,6 +21,8 @@ from utils.security import (
     verify_otp_hash,
     verify_password,
 )
+
+logger = logging.getLogger(__name__)
 
 load_dotenv(override=False)
 SECRET_KEY = os.environ["JWT_SECRET_KEY"]
@@ -214,8 +217,9 @@ def register_user(user: UserRegister):
 
     except HTTPException:
         raise
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Database error: {err}")
+    except Exception:
+        logger.exception("Error registering user")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()
@@ -255,14 +259,87 @@ def login_user(user: UserLogin):
 
     except HTTPException:
         raise
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Database error: {err}")
+    except Exception:
+        logger.exception("Error logging in user")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()
         if connection and connection.is_connected():
             connection.close()
 
+
+# Current Authenticated User Profile
+@router.get("/me")
+def get_me(current_user: dict = Depends(get_current_user)):
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT user_id, username, email, avatar_url, created_at
+            FROM users
+            WHERE user_id = %s
+            """,
+            (current_user["user_id"],),
+        )
+        db_user = cursor.fetchone()
+        if not db_user:
+            raise HTTPException(status_code=404, detail="User not found.")
+
+        return {
+            "user_id": db_user["user_id"],
+            "username": db_user["username"],
+            "email": db_user["email"],
+            "avatar_url": db_user.get("avatar_url"),
+            "created_at": db_user.get("created_at"),
+        }
+
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Error fetching current user profile")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
+    finally:
+        if cursor:
+            cursor.close()
+        if connection and connection.is_connected():
+            connection.close()
+
+# Permanently Delete Authenticated User Account
+@router.delete("/me")
+def delte_me(current_user: dict = Depends(get_current_user)):
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        user_id = current_user["user_id"]
+        cursor.execute("SELECT user_id FROM users WHERE user_id = %s", (user_id,))
+        if not cursor.fetchone():
+            raise HTTPException(status_code=404, detail="User account not found.")
+
+        cursor.execute("DELTE FROM users WHERE user_id =%s", (user_id,))
+        connection.commit()
+
+        return {"message": "Account and all associated data permanently delted."}
+
+    except HTTPException:
+        raise
+    except Exception:
+        if connection:
+            connection.rollback()
+        logger.exeception("Error deleting user account")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
+    finally:
+        if cursor:
+            cursor.close()
+        if connection and connection.is_connected():
+            connection.close()
 
 # Google OAuth Login / Auto-Registration
 @router.post("/google", dependencies=[Depends(login_rate_limiter)])
@@ -337,8 +414,9 @@ def google_auth(payload: GoogleAuthRequest):
 
     except HTTPException:
         raise
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Database error: {err}")
+    except Exception:
+        logger.exception("Error during Google OAuth authentication")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()
@@ -368,8 +446,9 @@ def send_otp(data: SendOtpRequest, background_tasks: BackgroundTasks):
 
     except HTTPException:
         raise
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Database error: {err}")
+    except Exception:
+        logger.exception("Error sending verification OTP")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()
@@ -401,8 +480,9 @@ def verify_otp(data: VerifyOtpRequest):
 
     except HTTPException:
         raise
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Database error: {err}")
+    except Exception:
+        logger.exception("Error verifying OTP")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()
@@ -432,8 +512,9 @@ def forgot_password(data: ForgotPasswordRequest, background_tasks: BackgroundTas
 
     except HTTPException:
         raise
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Database error: {err}")
+    except Exception:
+        logger.exception("Error initiating password reset")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()
@@ -470,8 +551,9 @@ def reset_password(data: ResetPasswordRequest):
 
     except HTTPException:
         raise
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Database error: {err}")
+    except Exception:
+        logger.exception("Error resetting password")
+        raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()

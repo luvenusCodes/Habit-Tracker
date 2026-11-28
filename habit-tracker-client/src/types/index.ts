@@ -16,8 +16,10 @@ export interface Habit {
 // user & authentication types
 export interface User {
     user_id: number;
+    username: string;
     email: string;
-    creaeted_at?: string;
+    avatar_url?: string | null;
+    creaeted_at?: string | null;
 }
 
 export interface AuthResponse {

@@ -385,6 +385,20 @@ export const getCurrentUser = async (): Promise<User> => {
     return response.json();
 };
 
+export const deleteCurrentAccount = async (): Promise<{ message: string }> => {
+    const response = await fetch(`${API_BASE_URL}/auth/me`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(data.detail || 'Failed to delete account.');
+    }
+
+    return data;
+}
+
 export const getHabitAnalytics = async (days: number = 30): Promise<HabitAnalyticsResponse> => {
     const response = await fetch(`${API_BASE_URL}/occurrences/analytics?days=${days}`, {
         method: 'GET',

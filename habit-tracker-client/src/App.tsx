@@ -11,8 +11,10 @@ import { SettingsManager } from './components/SettingsManager';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { initThemeListener, applyTheme, type ThemePreference } from './utils/theme';
 import { fetchUserSettings } from './services/settingsService';
+import { getCurrentUser } from './services/api';
 import { CategoryManager } from './components/CategoryManager';
 import { AuthLayout } from './components/AuthLayout';
+import { DeleteAccountPage } from './components/DeleteAccountPage';
 import './App.css';
 
 type AuthView = 'login' | 'register' | 'verify-email' | 'forgot-password';
@@ -22,11 +24,33 @@ function App() {
   const [currentView, setCurrentView] = useState<AuthView>('login');
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string>('');
   const [username, setUsername] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => {
     const userKey = localStorage.getItem('username') || 'default';
     return localStorage.getItem(`habit_avatar_${userKey}`);
   });
+
+  const hydrateUserProfile = () => {
+    getCurrentUser()
+      .then((profile) => {
+        if (profile?.email) {
+          setUserEmail(profile.email);
+        }
+        if (profile?.username) {
+          setUsername(profile.username);
+          localStorage.setItem('username', profile.username);
+        }
+        if (profile?.avatar_url) {
+          setAvatarUrl(profile.avatar_url);
+          const userKey = profile.username || localStorage.getItem('username') || 'default';
+          localStorage.setItem(`habit_avatar_${userKey}`, profile.avatar_url);
+        }
+      })
+      .catch(() => {
+        // Keep existing session state if profile fetch fails transiently
+      });
+  };
 
   useEffect(() => {
     const cleanup = initThemeListener();
@@ -37,6 +61,8 @@ function App() {
       if (storedUsername) setUsername(storedUsername);
       const userKey = storedUsername || 'default';
       setAvatarUrl(localStorage.getItem(`habit_avatar_${userKey}`));
+
+      hydrateUserProfile();
 
       fetchUserSettings()
         .then((settings) => {
@@ -65,9 +91,14 @@ function App() {
     localStorage.removeItem('username');
     setIsAuthenticated(false);
     setUsername(null);
+    setUserEmail(null);
     setAvatarUrl(null);
     setActiveTab('dashboard');
   };
+
+  if (window.location.pathname === '/delete-account') {
+    return <DeleteAccountPage />;
+  }
 
   if (!isAuthenticated) {
     return (
@@ -79,6 +110,7 @@ function App() {
               setIsAuthenticated(true);
               setUsername(loggedInUser);
               setAvatarUrl(localStorage.getItem(`habit_avatar_${loggedInUser || 'default'}`));
+              hydrateUserProfile();
             }}
             onSwitchToRegister={() => setCurrentView('register')}
             onSwitchToForgotPassword={() => setCurrentView('forgot-password')}
@@ -93,6 +125,13 @@ function App() {
             onRegisterSuccess={(registeredEmail) => {
               setPendingVerificationEmail(registeredEmail);
               setCurrentView('verify-email');
+            }}
+            onGoogleAuthSuccess={() => {
+              const loggedInUser = localStorage.getItem('username');
+              setIsAuthenticated(true);
+              setUsername(loggedInUser);
+              setAvatarUrl(localStorage.getItem(`habit_avatar_${loggedInUser || 'default'}`));
+              hydrateUserProfile();
             }}
             onSwitchToLogin={() => setCurrentView('login')}
           />
@@ -119,6 +158,7 @@ function App() {
       activeTab={activeTab}
       onTabChange={setActiveTab}
       username={username}
+      userEmail={userEmail}
       avatarUrl={avatarUrl}
       onLogout={handleLogout}
     >
@@ -143,9 +183,11 @@ function App() {
       )}
       {activeTab === 'settings' && (
         <SettingsManager
+          userEmail={userEmail}
           avatarUrl={avatarUrl}
           onAvatarChange={setAvatarUrl}
           onUsernameChange={(newUsername) => setUsername(newUsername)}
+          onEmailChange={(newEmail) => setUserEmail(newEmail)}
           onLogout={handleLogout}
         />
       )}

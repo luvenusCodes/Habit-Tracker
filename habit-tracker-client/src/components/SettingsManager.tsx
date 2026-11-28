@@ -4,6 +4,7 @@ import {
     updateUserSettings,
     updateUserProfile,
 } from '../services/settingsService';
+import { getCurrentUser } from '../services/api';
 import type { UserSettings } from '../types/settings';
 import { applyTheme, type ThemePreference } from '../utils/theme';
 
@@ -27,9 +28,11 @@ const DEFAULT_LOCAL_PREFS: LocalPrefs = {
 };
 
 export interface SettingsManagerProps {
+    userEmail?: string | null;
     avatarUrl?: string | null;
     onAvatarChange?: (url: string | null) => void;
     onUsernameChange?: (newUsername: string) => void;
+    onEmailChange?: (newEmail: string) => void;
     onLogout?: () => void;
 }
 
@@ -62,9 +65,11 @@ const resizeImageToDataUrl = (file: File): Promise<string> =>
     });
 
 export const SettingsManager: React.FC<SettingsManagerProps> = ({
+    userEmail,
     avatarUrl: externalAvatarUrl,
     onAvatarChange,
     onUsernameChange,
+    onEmailChange,
     onLogout,
 }) => {
     const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -92,7 +97,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
 
     // Profile & Avatar states
     const [username, setUsername] = useState<string>(() => localStorage.getItem('username') || '');
-    const [email, setEmail] = useState<string>('');
+    const [currentEmail, setCurrentEmail] = useState<string>(userEmail || '');
+    const [newEmailInput, setNewEmailInput] = useState<string>('');
     const [savingProfile, setSavingProfile] = useState<boolean>(false);
     const [localAvatar, setLocalAvatar] = useState<string | null>(() => {
         const userKey = localStorage.getItem('username') || 'default';
@@ -107,13 +113,31 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     const activeAvatar = externalAvatarUrl !== undefined ? externalAvatarUrl : localAvatar;
 
     useEffect(() => {
+        if (userEmail) {
+            setCurrentEmail(userEmail);
+        }
+    }, [userEmail]);
+
+    useEffect(() => {
         loadSettings();
     }, []);
 
     const loadSettings = async () => {
         try {
             setLoading(true);
-            const data = await fetchUserSettings();
+            const [data, profile] = await Promise.all([
+                fetchUserSettings(),
+                getCurrentUser().catch(() => null),
+            ]);
+
+            if (profile?.email) {
+                setCurrentEmail(profile.email);
+                onEmailChange?.(profile.email);
+            }
+            if (profile?.username) {
+                setUsername(profile.username);
+            }
+
             setSettings((prev) => ({ ...prev, ...data }));
             if (data.theme) {
                 applyTheme(data.theme as ThemePreference);
@@ -197,7 +221,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
         e.preventDefault();
         const payload: { username?: string; email?: string } = {};
         if (username.trim()) payload.username = username.trim();
-        if (email.trim()) payload.email = email.trim();
+        if (newEmailInput.trim()) payload.email = newEmailInput.trim();
         if (Object.keys(payload).length === 0) return;
 
         try {
@@ -217,7 +241,11 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                     localStorage.removeItem(`habit_avatar_${oldKey}`);
                 }
             }
-            setEmail('');
+            if (updated.email) {
+                setCurrentEmail(updated.email);
+                onEmailChange?.(updated.email);
+            }
+            setNewEmailInput('');
             setBanner({ type: 'success', text: 'Account profile updated!' });
         } catch {
             setBanner({
@@ -275,6 +303,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
         const exportPayload = {
             exported_at: new Date().toISOString(),
             username: username || 'user',
+            email: currentEmail || undefined,
             settings,
             local_preferences: localPrefs,
             lifecycle_rules: {
@@ -398,7 +427,12 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                             <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
                                 {username || 'Habit Tracker User'}
                             </p>
-                            <p className="text-xs text-gray-500 dark:text-slate-400 truncate">
+                            {currentEmail && (
+                                <p className="text-xs font-medium text-indigo-600 dark:text-emerald-400 truncate">
+                                    {currentEmail}
+                                </p>
+                            )}
+                            <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
                                 @{(username || 'user').toLowerCase().replace(/\s+/g, '')} • Photo max 2 MB
                             </p>
                         </div>
@@ -466,13 +500,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                             </div>
                             <div>
                                 <label className="block text-[11px] font-medium text-gray-600 dark:text-slate-300 mb-1">
-                                    New Email (optional)
+                                    Email Address
                                 </label>
                                 <input
                                     type="email"
-                                    value={email}
-                                    onChange={(e) => setEmail(e.target.value)}
-                                    placeholder="name@example.com"
+                                    value={newEmailInput}
+                                    onChange={(e) => setNewEmailInput(e.target.value)}
+                                    placeholder={currentEmail || 'name@example.com'}
                                     className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#272932] border border-gray-200 dark:border-white/10 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                                 />
                             </div>
@@ -870,6 +904,24 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                     <span>Log Out</span>
                 </button>
             )}
+
+            {/* GROUP 5: EXTERNAL ACCOUNT DELETION LINK */}
+            <div className="pt-2 text-center">
+                <a
+                    href="/delete-account"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:underline"
+                >
+                    <span>Delete Account</span>
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                    </svg>
+                </a>
+                <p className="text-[11px] text-gray-400 dark:text-slate-500 mt-1">
+                    Opens the permanent account deletion page in your browser
+                </p>
+            </div>
         </div>
     );
 };

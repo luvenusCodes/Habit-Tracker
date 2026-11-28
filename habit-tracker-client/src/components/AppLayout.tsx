@@ -7,6 +7,7 @@ interface AppLayoutProps {
     activeTab: NavTab;
     onTabChange: (tab: NavTab) => void;
     username: string | null;
+    userEmail?: string | null;
     avatarUrl?: string | null;
     onLogout: () => void;
 }
@@ -18,6 +19,7 @@ export default function AppLayout({
     activeTab,
     onTabChange,
     username,
+    userEmail,
     avatarUrl,
     onLogout,
 }: AppLayoutProps) {
@@ -223,7 +225,7 @@ export default function AppLayout({
                 <button
                     type="button"
                     onClick={() => handleSelectTab('settings')}
-                    title="Open Profile & Settings"
+                    title={userEmail ? `${username || 'Account'} (${userEmail})` : 'Open Profile & Settings'}
                     className={`w-full flex items-center ${isCollapsed ? 'justify-center' : 'gap-3 px-1'
                         } mb-7 text-left rounded-xl hover:opacity-90 transition-opacity focus:outline-none`}
                 >
@@ -246,6 +248,11 @@ export default function AppLayout({
                             <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
                                 {username || 'Habit Tracker'}
                             </p>
+                            {userEmail && (
+                                <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
+                                    {userEmail}
+                                </p>
+                            )}
                         </div>
                     )}
                 </button>
@@ -405,7 +412,7 @@ export default function AppLayout({
                                         {username || 'Habit Tracker'}
                                     </p>
                                     <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
-                                        {username ? `@${username}` : greeting}
+                                        {userEmail || (username ? `@${username}` : greeting)}
                                     </p>
                                 </div>
                             </button>

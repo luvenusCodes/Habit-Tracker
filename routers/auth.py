@@ -309,9 +309,10 @@ def get_me(current_user: dict = Depends(get_current_user)):
         if connection and connection.is_connected():
             connection.close()
 
+
 # Permanently Delete Authenticated User Account
 @router.delete("/me")
-def delte_me(current_user: dict = Depends(get_current_user)):
+def delete_me(current_user: dict = Depends(get_current_user)):
     connection = None
     cursor = None
     try:
@@ -340,13 +341,13 @@ def delte_me(current_user: dict = Depends(get_current_user)):
             INNER JOIN habits h ON hs.habit_id = h.habit_id
             WHERE h.user_id = %s
             """,
-            """
-            "DELETE FROM goals WHERE user_id =%s",
+            "DELETE FROM notifications WHERE user_id = %s",
+            "DELETE FROM push_subscriptions WHERE user_id = %s",
+            "DELETE FROM goals WHERE user_id = %s",
             "DELETE FROM habits WHERE user_id = %s",
             "DELETE FROM categories WHERE user_id = %s",
             "DELETE FROM user_settings WHERE user_id = %s",
             "DELETE FROM user_otps WHERE user_id = %s",
-            """
         ]
 
         for query in cleanup_queries:
@@ -355,23 +356,24 @@ def delte_me(current_user: dict = Depends(get_current_user)):
             except Exception:
                 pass
 
-        cursor.execute("DELETE FROM users WHERE user_id =%s", (user_id,))
+        cursor.execute("DELETE FROM users WHERE user_id = %s", (user_id,))
         connection.commit()
 
-        return {"message": "Account and all associated data permanently delted."}
+        return {"message": "Account and all associated data permanently deleted."}
 
     except HTTPException:
         raise
     except Exception:
         if connection:
             connection.rollback()
-        logger.exeception("Error deleting user account user_id=%s", current_user.get("user_id"))
+        logger.exception("Error deleting user account user_id=%s", current_user.get("user_id"))
         raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:
             cursor.close()
         if connection and connection.is_connected():
             connection.close()
+
 
 # Google OAuth Login / Auto-Registration
 @router.post("/google", dependencies=[Depends(login_rate_limiter)])

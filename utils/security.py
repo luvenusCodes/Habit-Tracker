@@ -16,7 +16,6 @@ if not SECRET_KEY:
     raise ValueError("FATAL ERROR: JWT_SECRET_KEY is not set in the environment variables.")
 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 
 
 def _truncate_password(password: str) -> bytes:
@@ -42,12 +41,14 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
-    """Generates a JWT access token for session authorization."""
+    """
+    Generates a persistent JWT access token for session authorization.
+    Remains valid until explicit user logout unless expires_delta is explicitly supplied.
+    """
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (
-        expires_delta if expires_delta is not None else timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    )
-    to_encode.update({"exp": expire})
+    if expires_delta is not None:
+        expire = datetime.now(timezone.utc) + expires_delta
+        to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 

@@ -1,18 +1,22 @@
+import asyncio
+import logging
 import os
 import re
+from contextlib import asynccontextmanager
+
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from storage.connection import get_db_connection
-
-from routers import auth, habits, categories, users, schedules, occurrences, goals, notifications
-
-import logging
-from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from routers import auth, categories, goals, habits, notifications, occurrences, schedules, users
+from storage.connection import get_db_connection
+from storage.notifications_storage import evaluate_notifications_for_all_active_users
+
 load_dotenv(override=False)
+
+logger = logging.getLogger(__name__)
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
 raw_origins = os.getenv(
@@ -21,30 +25,57 @@ raw_origins = os.getenv(
 )
 allowed_origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
 
+SWEEP_INTERVAL_SECONDS = 900  # 15 minutes
+
+
+async def _notification_sweep_loop():
+    while True:
+        try:
+            processed = await asyncio.to_thread(evaluate_notifications_for_all_active_users)
+            logger.info("Background notification sweep completed for %d user(s).", processed)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            logger.exception("Unhandled error in background notification sweep loop")
+        await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    sweep_task = asyncio.create_task(_notification_sweep_loop())
+    yield
+    sweep_task.cancel()
+    try:
+        await sweep_task
+    except asyncio.CancelledError:
+        pass
+
+
 app = FastAPI(
     title="Habit Tracker API",
     version="1.0.0",
     docs_url=None if ENVIRONMENT == "production" else "/docs",
     redoc_url=None if ENVIRONMENT == "production" else "/redoc",
+    lifespan=lifespan,
 )
-
-logger = logging.getLogger(__name__)
 
 SENSITIVE_DB_PATTERNS = re.compile(
     r"(mysql|sql syntax|1064|1451|1062|foreign key|duplicate entry|traceback|database error)",
     re.IGNORECASE,
 )
 
+
 def _cors_headers_for_request(request: Request) -> dict:
     origin = request.headers.get("origin", "")
     if origin in allowed_origins or (
-        ENVIRONMENT != "production" and re.match(r"^https?://(localhost|127\0.\.0\.1)(:\d+)?$", origin)
+        ENVIRONMENT != "production" and re.match(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", origin)
     ):
         return {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Credentials": "true",
         }
     return {}
+
 
 @app.exception_handler(StarletteHTTPException)
 async def sanitized_http_exception_handler(request: Request, exc: StarletteHTTPException):
@@ -58,7 +89,7 @@ async def sanitized_http_exception_handler(request: Request, exc: StarletteHTTPE
             detail = "This record already exists."
         elif "1451" in detail or "foreign key" in detail.lower():
             status_code = 400
-            detail = "Cannot complete this action because realted records exist."
+            detail = "Cannot complete this action because related records exist."
         else:
             status_code = 500
             detail = "An unexpected server error occurred. Please try again."
@@ -67,7 +98,8 @@ async def sanitized_http_exception_handler(request: Request, exc: StarletteHTTPE
         status_code=status_code,
         content={"detail": detail},
         headers=_cors_headers_for_request(request),
-    ) 
+    )
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -82,6 +114,7 @@ async def global_exception_handler(request: Request, exc: Exception):
             "detail": "Something went wrong on our end😞. Please try again in a moment. "
         },
     )
+
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):

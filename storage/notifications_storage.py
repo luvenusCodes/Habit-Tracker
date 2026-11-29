@@ -21,9 +21,9 @@ def _get_user_local_now(timezone_str: str | None) -> datetime:
 def evaluate_and_sync_notifications(user_id: int) -> None:
     """
     Unified sweep for a user:
-      1. Active occurrence_reminders whose minutes_before window has arrived
-      2. Pending occurrences approaching 24h unhandled (18h..24h warning)
-      3. Pending occurrences past 24h unhandled -> auto-mark Skipped + notify
+      1. Active occurrence_reminders whose minutes_before window before start_time has arrived
+      2. Pending occurrences approaching 24h unhandled past scheduled_end_at (18h..24h warning)
+      3. Pending occurrences past 24h unhandled past scheduled_end_at -> auto-mark Skipped + notify
       4. Carry-forward limit warning (carry_forward_attempt >= 2)
       5. Daily digest reminder at user_settings.reminder_time
       6. Active goals >= 75% progress
@@ -97,7 +97,7 @@ def evaluate_and_sync_notifications(user_id: int) -> None:
                     }
                 )
 
-        # 1. Per-occurrence reminders from occurrence_reminders
+        # 1. Per-occurrence reminders from occurrence_reminders (anchored on start_time)
         if reminders_enabled:
             cursor.execute(
                 """
@@ -118,8 +118,10 @@ def evaluate_and_sync_notifications(user_id: int) -> None:
                   AND ho.status = 'Pending'
                   AND TIMESTAMP(ho.occurrence_date, COALESCE(ho.start_time, '08:00:00'))
                       - INTERVAL COALESCE(r.minutes_before, 15) MINUTE <= %s
-                  AND TIMESTAMP(ho.occurrence_date, COALESCE(ho.start_time, '08:00:00'))
-                      + INTERVAL 24 HOUR > %s
+                  AND COALESCE(
+                        ho.scheduled_end_at,
+                        TIMESTAMP(ho.occurrence_date, COALESCE(ho.end_time, ho.start_time, '08:00:00'))
+                      ) + INTERVAL 24 HOUR > %s
                 """,
                 (user_id, local_now, local_now),
             )
@@ -145,13 +147,15 @@ def evaluate_and_sync_notifications(user_id: int) -> None:
                     reminder_id=row["reminder_id"],
                 )
 
-        # 2 & 3. Pending occurrences nearing 24h unhandled OR past 24h auto-skip
+        # 2 & 3. Pending occurrences nearing 24h unhandled OR past 24h auto-skip (anchored on scheduled_end_at)
         cursor.execute(
             """
             SELECT
                 ho.occurrence_id,
                 ho.occurrence_date,
                 ho.start_time,
+                ho.end_time,
+                ho.scheduled_end_at,
                 ho.carry_forward_attempt,
                 h.habit_name AS habit_title
             FROM habit_occurrences ho
@@ -159,28 +163,34 @@ def evaluate_and_sync_notifications(user_id: int) -> None:
             WHERE h.user_id = %s
               AND h.deleted_at IS NULL
               AND ho.status = 'Pending'
-              AND TIMESTAMP(ho.occurrence_date, COALESCE(ho.start_time, '08:00:00'))
-                  <= %s - INTERVAL 18 HOUR
+              AND COALESCE(
+                    ho.scheduled_end_at,
+                    TIMESTAMP(ho.occurrence_date, COALESCE(ho.end_time, ho.start_time, '08:00:00'))
+                  ) <= %s - INTERVAL 18 HOUR
             """,
             (user_id, local_now),
         )
         aging_occurrences = cursor.fetchall() or []
 
         for occ in aging_occurrences:
-            sched_time = occ.get("start_time")
-            if isinstance(sched_time, timedelta):
-                total_secs = int(sched_time.total_seconds())
-                hours, rem = divmod(total_secs, 3600)
-                minutes, seconds = divmod(rem, 60)
-                sched_dt = datetime.combine(occ["occurrence_date"], datetime.min.time()).replace(
-                    hour=hours, minute=minutes, second=seconds
-                )
-            elif sched_time is not None:
-                sched_dt = datetime.combine(occ["occurrence_date"], sched_time)
-            else:
-                sched_dt = datetime.combine(occ["occurrence_date"], datetime.min.time()).replace(hour=8)
+            end_dt = occ.get("scheduled_end_at")
+            if isinstance(end_dt, str):
+                end_dt = datetime.fromisoformat(end_dt)
+            elif end_dt is None:
+                fallback_time = occ.get("end_time") or occ.get("start_time")
+                if isinstance(fallback_time, timedelta):
+                    total_secs = int(fallback_time.total_seconds())
+                    hours, rem = divmod(total_secs, 3600)
+                    minutes, seconds = divmod(rem, 60)
+                    end_dt = datetime.combine(occ["occurrence_date"], datetime.min.time()).replace(
+                        hour=hours, minute=minutes, second=seconds
+                    )
+                elif fallback_time is not None:
+                    end_dt = datetime.combine(occ["occurrence_date"], fallback_time)
+                else:
+                    end_dt = datetime.combine(occ["occurrence_date"], datetime.min.time()).replace(hour=8)
 
-            elapsed = local_now - sched_dt
+            elapsed = local_now - end_dt
 
             if elapsed >= timedelta(hours=24):
                 cursor.execute(
@@ -206,7 +216,7 @@ def evaluate_and_sync_notifications(user_id: int) -> None:
                 insert_notification(
                     notif_type="auto_skipped",
                     title="Habit Auto-Skipped",
-                    message=f"'{occ['habit_title']}' was automatically marked Skipped after 24 hours without check-in.",
+                    message=f"'{occ['habit_title']}' was automatically marked Skipped 24 hours after its scheduled end.",
                     target_tab="dashboard",
                     priority="normal",
                     dedupe_key=f"auto_skipped_occ_{occ['occurrence_id']}",
@@ -334,6 +344,56 @@ def evaluate_and_sync_notifications(user_id: int) -> None:
             target_tab=push_item["target_tab"],
             notification_id=push_item["notification_id"],
         )
+
+
+def evaluate_notifications_for_all_active_users() -> int:
+    """
+    Runs evaluate_and_sync_notifications across all active users who either
+    have active push subscriptions or pending habit occurrences.
+    """
+    connection = None
+    cursor = None
+    user_ids: list[int] = []
+
+    try:
+        connection = get_db_connection()
+        if not connection:
+            return 0
+        cursor = connection.cursor(dictionary=True, buffered=True)
+        cursor.execute(
+            """
+            SELECT DISTINCT u.user_id
+            FROM users u
+            WHERE EXISTS (
+                SELECT 1 FROM push_subscriptions ps
+                WHERE ps.user_id = u.user_id AND ps.deleted_at IS NULL
+            )
+            OR EXISTS (
+                SELECT 1 FROM habit_occurrences ho
+                INNER JOIN habits h ON ho.habit_id = h.habit_id
+                WHERE h.user_id = u.user_id
+                  AND h.deleted_at IS NULL
+                  AND ho.status = 'Pending'
+            )
+            """
+        )
+        user_ids = [row["user_id"] for row in (cursor.fetchall() or [])]
+    except mysql.connector.Error as err:
+        logger.error("MySQL error fetching users for background notification sweep: %s", err)
+        return 0
+    finally:
+        if cursor:
+            cursor.close()
+        if connection and connection.is_connected():
+            connection.close()
+
+    for uid in user_ids:
+        try:
+            evaluate_and_sync_notifications(uid)
+        except Exception:
+            logger.exception("Background notification sweep failed for user_id=%s", uid)
+
+    return len(user_ids)
 
 
 def get_active_notifications(user_id: int, limit: int = 50) -> list[dict]:

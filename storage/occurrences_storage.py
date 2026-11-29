@@ -228,7 +228,7 @@ def generate_occurrences_for_date(user_id: int, target_date_str: Optional[str] =
                     VALUES (%s, %s, 'Active')
                     """,
                     (new_occurrence_id, int(sch["reminder_minutes_before"])),
-            )
+                )
 
         connection.commit()
 
@@ -556,6 +556,26 @@ def carry_forward_occurrence_in_db(
             ),
         )
         new_occurrence_id = cursor.lastrowid
+
+        # Carry forward any active reminder configuration attached to the original occurrence
+        cursor.execute(
+            """
+            SELECT minutes_before
+            FROM occurrence_reminders
+            WHERE occurrence_id = %s AND deleted_at IS NULL
+            LIMIT 1
+            """,
+            (occurrence_id,),
+        )
+        existing_rem = cursor.fetchone()
+        if existing_rem and existing_rem.get("minutes_before") is not None:
+            cursor.execute(
+                """
+                INSERT INTO occurrence_reminders (occurrence_id, minutes_before, status)
+                VALUES (%s, %s, 'Active')
+                """,
+                (new_occurrence_id, int(existing_rem["minutes_before"])),
+            )
 
         connection.commit()
 

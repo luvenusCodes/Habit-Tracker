@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { NotificationBell } from './NotificationBell';
+import { MobilePushPrompt } from './MobilePushPrompt';
 
 export type NavTab = 'dashboard' | 'habits' | 'categories' | 'goals' | 'analytics' | 'settings';
 
@@ -222,40 +224,50 @@ export default function AppLayout({
                     </svg>
                 </button>
 
-                <button
-                    type="button"
-                    onClick={() => handleSelectTab('settings')}
-                    title={userEmail ? `${username || 'Account'} (${userEmail})` : 'Open Profile & Settings'}
-                    className={`w-full flex items-center ${isCollapsed ? 'justify-center' : 'gap-3 px-1'
-                        } mb-7 text-left rounded-xl hover:opacity-90 transition-opacity focus:outline-none`}
+                {/* Profile Header + Desktop Notification Bell */}
+                <div
+                    className={`flex ${isCollapsed ? 'flex-col items-center gap-3' : 'items-center justify-between gap-2'
+                        } mb-7`}
                 >
-                    {avatarUrl ? (
-                        <img
-                            src={avatarUrl}
-                            alt={username || 'User avatar'}
-                            className="w-10 h-10 rounded-full object-cover shrink-0 ring-2 ring-indigo-500/25 dark:ring-emerald-400/35 shadow-xs"
-                        />
-                    ) : (
-                        <div className="w-10 h-10 rounded-full bg-linear-to-br from-indigo-500 to-purple-600 text-white font-bold text-sm flex items-center justify-center shrink-0 ring-2 ring-indigo-500/20 dark:ring-white/15 shadow-xs">
-                            {(username?.[0] || 'H').toUpperCase()}
-                        </div>
-                    )}
-                    {!isCollapsed && (
-                        <div className="min-w-0">
-                            <p className="text-[11px] font-medium text-gray-400 dark:text-slate-400">
-                                {greeting} 👋
-                            </p>
-                            <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
-                                {username || 'Habit Tracker'}
-                            </p>
-                            {userEmail && (
-                                <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
-                                    {userEmail}
+                    <button
+                        type="button"
+                        onClick={() => handleSelectTab('settings')}
+                        title={userEmail ? `${username || 'Account'} (${userEmail})` : 'Open Profile & Settings'}
+                        className={`flex items-center ${isCollapsed ? 'justify-center' : 'gap-3 px-1 min-w-0 flex-1'
+                            } text-left rounded-xl hover:opacity-90 transition-opacity focus:outline-none`}
+                    >
+                        {avatarUrl ? (
+                            <img
+                                src={avatarUrl}
+                                alt={username || 'User avatar'}
+                                className="w-10 h-10 rounded-full object-cover shrink-0 ring-2 ring-indigo-500/25 dark:ring-emerald-400/35 shadow-xs"
+                            />
+                        ) : (
+                            <div className="w-10 h-10 rounded-full bg-linear-to-br from-indigo-500 to-purple-600 text-white font-bold text-sm flex items-center justify-center shrink-0 ring-2 ring-indigo-500/20 dark:ring-white/15 shadow-xs">
+                                {(username?.[0] || 'H').toUpperCase()}
+                            </div>
+                        )}
+                        {!isCollapsed && (
+                            <div className="min-w-0">
+                                <p className="text-[11px] font-medium text-gray-400 dark:text-slate-400">
+                                    {greeting} 👋
                                 </p>
-                            )}
-                        </div>
-                    )}
-                </button>
+                                <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
+                                    {username || 'Habit Tracker'}
+                                </p>
+                                {userEmail && (
+                                    <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
+                                        {userEmail}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </button>
+
+                    <div className="shrink-0">
+                        <NotificationBell onNavigate={handleSelectTab} align="left" />
+                    </div>
+                </div>
 
                 <div className={`mb-2 ${isCollapsed ? 'text-center' : 'px-3'}`}>
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">
@@ -360,19 +372,31 @@ export default function AppLayout({
                         )}
                     </div>
                 </button>
-                <button
-                    type="button"
-                    onClick={() => {
-                        setIsAddMenuOpen(false);
-                        setIsMobileMenuOpen(true);
-                    }}
-                    className="p-2 rounded-xl bg-gray-100/80 dark:bg-white/[0.06 border border-gray-200/80 dark:border-white/10 text-gray-700 dark:text-slate-200 hover:bg-gray-200/70 dark:hover:bg-white/10 focus:outline-none transition-colors"
-                    aria-label="Open Navigation Drawer"
-                >
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-                    </svg>
-                </button>
+
+                <div className="flex items-center gap-2 shrink-0">
+                    <div
+                        onClick={() => {
+                            setIsAddMenuOpen(false);
+                            setIsMobileMenuOpen(false);
+                        }}
+                    >
+                        <NotificationBell onNavigate={handleSelectTab} align="right" />
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setIsAddMenuOpen(false);
+                            setIsMobileMenuOpen(true);
+                        }}
+                        className="p-2.5 rounded-2xl bg-gray-100/80 dark:bg-white/6 border border-gray-200/80 dark:border-white/10 text-gray-700 dark:text-slate-200 hover:bg-gray-200/70 dark:hover:bg-white/10 focus:outline-none transition-colors"
+                        aria-label="Open Navigation Drawer"
+                    >
+                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+                        </svg>
+                    </button>
+                </div>
             </header>
 
             {/* MOBILE SLEEK SLIDE-OVER SIDEBAR DRAWER */}
@@ -474,6 +498,9 @@ export default function AppLayout({
                     {children}
                 </div>
             </main>
+
+            {/* MOBILE OFF-APP PUSH OPT-IN PROMPT */}
+            <MobilePushPrompt />
 
             {/* BACKDROP FOR QUICK-CREATE ADD POPOVER */}
             {isAddMenuOpen && (

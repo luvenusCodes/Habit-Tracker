@@ -137,6 +137,7 @@ export interface HabitSchedule {
     start_time: string;
     end_time?: string | null;
     duration_minutes?: number | null;
+    reminder_minutes_before?: number | null;
     status: 'Active' | 'Inactive';
     created_at?: string;
 }
@@ -147,6 +148,7 @@ export interface CreateSchedulePayload {
     start_time: string;
     end_time: string | null;
     duration_minutes: number | null;
+    reminder_minutes_before?: number | null;
     status?: 'Active' | 'Inactive';
 }
 

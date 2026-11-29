@@ -98,8 +98,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     // Profile & Avatar states
     const [username, setUsername] = useState<string>(() => localStorage.getItem('username') || '');
     const [currentEmail, setCurrentEmail] = useState<string>(userEmail || '');
-    const [newEmailInput, setNewEmailInput] = useState<string>('');
     const [savingProfile, setSavingProfile] = useState<boolean>(false);
+
+    // Dedicated Change Email states
+    const [newEmail, setNewEmail] = useState<string>('');
+    const [confirmNewEmail, setConfirmNewEmail] = useState<string>('');
+    const [savingEmail, setSavingEmail] = useState<boolean>(false);
+
     const [localAvatar, setLocalAvatar] = useState<string | null>(() => {
         const userKey = localStorage.getItem('username') || 'default';
         return localStorage.getItem(`habit_avatar_${userKey}`);
@@ -107,7 +112,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
 
     // Collapsible drawers
     const [openDrawer, setOpenDrawer] = useState<
-        'profile' | 'general' | 'language' | 'data' | null
+        'profile' | 'email' | 'general' | 'language' | 'data' | null
     >(null);
 
     const activeAvatar = externalAvatarUrl !== undefined ? externalAvatarUrl : localAvatar;
@@ -159,7 +164,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
         }
     };
 
-    const toggleDrawer = (drawer: 'profile' | 'general' | 'language' | 'data') => {
+    const toggleDrawer = (drawer: 'profile' | 'email' | 'general' | 'language' | 'data') => {
         setOpenDrawer((prev) => (prev === drawer ? null : drawer));
     };
 
@@ -194,12 +199,10 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
 
             await updateUserProfile({ avatar_url: optimizedDataUrl });
             setBanner({ type: 'success', text: 'Profile picture updated & synced!' });
-        } catch (err: unknown) {
-            const detail =
-                (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+        } catch {
             setBanner({
                 type: 'error',
-                text: detail || 'Saved on this device, but cloud sync is temporarily unavailable.',
+                text: 'Saved on this device, but cloud sync is temporarily unavailable.',
             });
         }
     };
@@ -217,43 +220,74 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
         }
     };
 
-    const handleSaveProfile = async (e: React.FormEvent) => {
+    const handleSaveUsername = async (e: React.FormEvent) => {
         e.preventDefault();
-        const payload: { username?: string; email?: string } = {};
-        if (username.trim()) payload.username = username.trim();
-        if (newEmailInput.trim()) payload.email = newEmailInput.trim();
-        if (Object.keys(payload).length === 0) return;
+        const cleanUsername = username.trim();
+        if (!cleanUsername) return;
 
         try {
             setSavingProfile(true);
             setBanner(null);
             const oldKey = localStorage.getItem('username') || 'default';
-            const updated = await updateUserProfile(payload);
+            const updated = await updateUserProfile({ username: cleanUsername });
             if (updated.username) {
                 localStorage.setItem('username', updated.username);
                 setUsername(updated.username);
                 onUsernameChange?.(updated.username);
 
-                // Migrate stored avatar if username changed
                 const existingPhoto = localStorage.getItem(`habit_avatar_${oldKey}`);
                 if (existingPhoto && oldKey !== updated.username) {
                     localStorage.setItem(`habit_avatar_${updated.username}`, existingPhoto);
                     localStorage.removeItem(`habit_avatar_${oldKey}`);
                 }
             }
-            if (updated.email) {
-                setCurrentEmail(updated.email);
-                onEmailChange?.(updated.email);
-            }
-            setNewEmailInput('');
-            setBanner({ type: 'success', text: 'Account profile updated!' });
-        } catch {
+            setBanner({ type: 'success', text: 'Username updated!' });
+        } catch (err) {
             setBanner({
                 type: 'error',
-                text: 'Failed to update profile. Username or email may already be in use.',
+                text: (err as Error).message || 'Failed to update username.',
             });
         } finally {
             setSavingProfile(false);
+        }
+    };
+
+    const handleChangeEmail = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const cleanEmail = newEmail.trim().toLowerCase();
+        const cleanConfirm = confirmNewEmail.trim().toLowerCase();
+
+        if (!cleanEmail) {
+            setBanner({ type: 'error', text: 'Please enter a new email address.' });
+            return;
+        }
+        if (cleanEmail === currentEmail.toLowerCase()) {
+            setBanner({ type: 'error', text: 'New email matches your current email address.' });
+            return;
+        }
+        if (cleanEmail !== cleanConfirm) {
+            setBanner({ type: 'error', text: 'Email addresses do not match.' });
+            return;
+        }
+
+        try {
+            setSavingEmail(true);
+            setBanner(null);
+            const updated = await updateUserProfile({ email: cleanEmail });
+            const confirmedEmail = updated.email || cleanEmail;
+            setCurrentEmail(confirmedEmail);
+            onEmailChange?.(confirmedEmail);
+            setNewEmail('');
+            setConfirmNewEmail('');
+            setOpenDrawer(null);
+            setBanner({ type: 'success', text: `Email address updated to ${confirmedEmail}.` });
+        } catch (err) {
+            setBanner({
+                type: 'error',
+                text: (err as Error).message || 'Could not update email address.',
+            });
+        } finally {
+            setSavingEmail(false);
         }
     };
 
@@ -349,7 +383,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     }
 
     return (
-        <div className="max-w-xl mx-auto space-y-4 pb-8">
+        <div className="max-w-xl mx-auto space-y-4 pb-36 md:pb-12">
             {/* Header */}
             <div className="flex items-center justify-between px-1">
                 <div>
@@ -386,66 +420,155 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 </div>
             )}
 
-            {/* GROUP 1: PROFILE & AVATAR CARD */}
-            <div className="rounded-3xl bg-white dark:bg-[#1e1f26] border border-gray-200/80 dark:border-white/10 shadow-xs overflow-hidden transition-colors">
-                <div className="p-4 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3.5 min-w-0">
-                        {/* Avatar with Camera Trigger */}
-                        <div className="relative shrink-0">
-                            {activeAvatar ? (
-                                <img
-                                    src={activeAvatar}
-                                    alt={username || 'Profile'}
-                                    className="w-13 h-13 rounded-full object-cover ring-2 ring-indigo-500/30 dark:ring-emerald-400/40"
+            {/* GROUP 1: PROFILE, AVATAR & CHANGE EMAIL */}
+            <div className="rounded-3xl bg-white dark:bg-[#1e1f26] border border-gray-200/80 dark:border-white/10 shadow-xs divide-y divide-gray-100 dark:divide-white/8 overflow-hidden transition-colors">
+                <div>
+                    <div className="p-4 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                            {/* Avatar with Camera Trigger */}
+                            <div className="relative shrink-0">
+                                {activeAvatar ? (
+                                    <img
+                                        src={activeAvatar}
+                                        alt={username || 'Profile'}
+                                        className="w-13 h-13 rounded-full object-cover ring-2 ring-indigo-500/30 dark:ring-emerald-400/40"
+                                    />
+                                ) : (
+                                    <div className="w-13 h-13 rounded-full bg-linear-to-br from-indigo-500 to-purple-600 text-white font-bold text-lg flex items-center justify-center ring-2 ring-indigo-500/20 dark:ring-white/15">
+                                        {(username?.[0] || 'H').toUpperCase()}
+                                    </div>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => fileInputRef.current?.click()}
+                                    title="Upload photo (max 2 MB)"
+                                    className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-indigo-600 dark:bg-emerald-500 text-white dark:text-gray-950 flex items-center justify-center shadow-sm hover:scale-105 transition-transform"
+                                >
+                                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                                    </svg>
+                                </button>
+                                <input
+                                    ref={fileInputRef}
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp"
+                                    onChange={handleAvatarSelect}
+                                    className="hidden"
                                 />
-                            ) : (
-                                <div className="w-13 h-13 rounded-full bg-linear-to-br from-indigo-500 to-purple-600 text-white font-bold text-lg flex items-center justify-center ring-2 ring-indigo-500/20 dark:ring-white/15">
-                                    {(username?.[0] || 'H').toUpperCase()}
-                                </div>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => fileInputRef.current?.click()}
-                                title="Upload photo (max 2 MB)"
-                                className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-indigo-600 dark:bg-emerald-500 text-white dark:text-gray-950 flex items-center justify-center shadow-sm hover:scale-105 transition-transform"
-                            >
-                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-                                </svg>
-                            </button>
-                            <input
-                                ref={fileInputRef}
-                                type="file"
-                                accept="image/jpeg,image/png,image/webp"
-                                onChange={handleAvatarSelect}
-                                className="hidden"
-                            />
+                            </div>
+
+                            <div className="min-w-0">
+                                <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
+                                    {username || 'Habit Tracker User'}
+                                </p>
+                                <p className="text-xs font-medium text-indigo-600 dark:text-emerald-400 truncate">
+                                    {currentEmail || 'Loading email...'}
+                                </p>
+                                <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
+                                    @{(username || 'user').toLowerCase().replace(/\s+/g, '')} • Photo max 2 MB
+                                </p>
+                            </div>
                         </div>
 
-                        <div className="min-w-0">
-                            <p className="text-sm font-bold text-gray-900 dark:text-white truncate">
-                                {username || 'Habit Tracker User'}
-                            </p>
-                            {currentEmail && (
-                                <p className="text-xs font-medium text-indigo-600 dark:text-emerald-400 truncate">
-                                    {currentEmail}
-                                </p>
-                            )}
-                            <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
-                                @{(username || 'user').toLowerCase().replace(/\s+/g, '')} • Photo max 2 MB
-                            </p>
-                        </div>
+                        <button
+                            type="button"
+                            onClick={() => toggleDrawer('profile')}
+                            className="p-2 rounded-xl text-gray-400 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-white/6 transition-colors"
+                            aria-label="Edit username and avatar"
+                        >
+                            <svg
+                                className={`w-4 h-4 transition-transform ${openDrawer === 'profile' ? 'rotate-90' : ''}`}
+                                fill="none"
+                                stroke="currentColor"
+                                viewBox="0 0 24 24"
+                            >
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                            </svg>
+                        </button>
                     </div>
 
+                    {/* Expandable Username & Photo Drawer */}
+                    {openDrawer === 'profile' && (
+                        <form
+                            onSubmit={handleSaveUsername}
+                            className="px-4 pb-4 pt-3 border-t border-gray-100 dark:border-white/8 space-y-3 bg-gray-50/60 dark:bg-black/15"
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-200/70 dark:border-white/8">
+                                <span className="text-[11px] text-gray-500 dark:text-slate-400">
+                                    JPEG, PNG or WebP up to <strong>2 MB</strong>
+                                </span>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-white/10 text-indigo-600 dark:text-white hover:bg-indigo-100 dark:hover:bg-white/15"
+                                    >
+                                        {activeAvatar ? 'Change Photo' : 'Upload Photo'}
+                                    </button>
+                                    {activeAvatar && (
+                                        <button
+                                            type="button"
+                                            onClick={handleRemoveAvatar}
+                                            className="px-2.5 py-1 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                                        >
+                                            Remove
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-[11px] font-medium text-gray-600 dark:text-slate-300 mb-1">
+                                    Username
+                                </label>
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="text"
+                                        value={username}
+                                        onChange={(e) => setUsername(e.target.value)}
+                                        placeholder="Username"
+                                        required
+                                        className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-[#272932] border border-gray-200 dark:border-white/10 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                    <button
+                                        type="submit"
+                                        disabled={savingProfile}
+                                        className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                                    >
+                                        {savingProfile ? 'Saving...' : 'Save'}
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    )}
+                </div>
+
+                {/* Dedicated Change Email Row */}
+                <div>
                     <button
                         type="button"
-                        onClick={() => toggleDrawer('profile')}
-                        className="p-2 rounded-xl text-gray-400 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-white/6 transition-colors"
-                        aria-label="Edit account details"
+                        onClick={() => toggleDrawer('email')}
+                        className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50/70 dark:hover:bg-white/3 transition-colors"
                     >
+                        <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-8 h-8 rounded-xl bg-gray-100 dark:bg-white/6 text-gray-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                </svg>
+                            </span>
+                            <div className="min-w-0">
+                                <p className="text-sm font-medium text-gray-900 dark:text-white">
+                                    Change email address
+                                </p>
+                                <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">
+                                    {currentEmail || 'Not set'}
+                                </p>
+                            </div>
+                        </div>
                         <svg
-                            className={`w-4 h-4 transition-transform ${openDrawer === 'profile' ? 'rotate-90' : ''}`}
+                            className={`w-4 h-4 text-gray-400 dark:text-slate-400 shrink-0 transition-transform ${openDrawer === 'email' ? 'rotate-90' : ''
+                                }`}
                             fill="none"
                             stroke="currentColor"
                             viewBox="0 0 24 24"
@@ -453,76 +576,56 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                         </svg>
                     </button>
-                </div>
 
-                {/* Expandable Account & Photo Drawer */}
-                {openDrawer === 'profile' && (
-                    <form
-                        onSubmit={handleSaveProfile}
-                        className="px-4 pb-4 pt-3 border-t border-gray-100 dark:border-white/8 space-y-3 bg-gray-50/60 dark:bg-black/15"
-                    >
-                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-200/70 dark:border-white/8">
-                            <span className="text-[11px] text-gray-500 dark:text-slate-400">
-                                JPEG, PNG or WebP up to <strong>2 MB</strong>
-                            </span>
-                            <div className="flex items-center gap-2">
+                    {openDrawer === 'email' && (
+                        <form
+                            onSubmit={handleChangeEmail}
+                            className="px-4 pb-4 pt-3 border-t border-gray-100 dark:border-white/8 bg-gray-50/60 dark:bg-black/15 space-y-3"
+                        >
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-medium text-gray-600 dark:text-slate-300 mb-1">
+                                        New Email Address
+                                    </label>
+                                    <input
+                                        type="email"
+                                        value={newEmail}
+                                        onChange={(e) => setNewEmail(e.target.value)}
+                                        placeholder="new@example.com"
+                                        required
+                                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#272932] border border-gray-200 dark:border-white/10 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-medium text-gray-600 dark:text-slate-300 mb-1">
+                                        Confirm New Email
+                                    </label>
+                                    <input
+                                        type="email"
+                                        value={confirmNewEmail}
+                                        onChange={(e) => setConfirmNewEmail(e.target.value)}
+                                        placeholder="Re-enter new email"
+                                        required
+                                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#272932] border border-gray-200 dark:border-white/10 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] text-gray-500 dark:text-slate-400">
+                                    Used for reminders, password resets &amp; Google sign-in matching
+                                </span>
                                 <button
-                                    type="button"
-                                    onClick={() => fileInputRef.current?.click()}
-                                    className="px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-white/10 text-indigo-600 dark:text-white hover:bg-indigo-100 dark:hover:bg-white/15"
+                                    type="submit"
+                                    disabled={savingEmail || !newEmail.trim() || !confirmNewEmail.trim()}
+                                    className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 shrink-0"
                                 >
-                                    {activeAvatar ? 'Change Photo' : 'Upload Photo'}
+                                    {savingEmail ? 'Updating...' : 'Update Email'}
                                 </button>
-                                {activeAvatar && (
-                                    <button
-                                        type="button"
-                                        onClick={handleRemoveAvatar}
-                                        className="px-2.5 py-1 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-                                    >
-                                        Remove
-                                    </button>
-                                )}
                             </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                                <label className="block text-[11px] font-medium text-gray-600 dark:text-slate-300 mb-1">
-                                    Username
-                                </label>
-                                <input
-                                    type="text"
-                                    value={username}
-                                    onChange={(e) => setUsername(e.target.value)}
-                                    placeholder="Username"
-                                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#272932] border border-gray-200 dark:border-white/10 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-[11px] font-medium text-gray-600 dark:text-slate-300 mb-1">
-                                    Email Address
-                                </label>
-                                <input
-                                    type="email"
-                                    value={newEmailInput}
-                                    onChange={(e) => setNewEmailInput(e.target.value)}
-                                    placeholder={currentEmail || 'name@example.com'}
-                                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#272932] border border-gray-200 dark:border-white/10 text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="flex justify-end">
-                            <button
-                                type="submit"
-                                disabled={savingProfile}
-                                className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                            >
-                                {savingProfile ? 'Updating...' : 'Save Account'}
-                            </button>
-                        </div>
-                    </form>
-                )}
+                        </form>
+                    )}
+                </div>
             </div>
 
             {/* GROUP 2: NOTIFICATIONS & SCHEDULE DEFAULTS */}
@@ -893,34 +996,46 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
 
             {/* GROUP 4: HIGH-CONTRAST LOG OUT PILL */}
             {onLogout && (
-                <button
-                    type="button"
-                    onClick={onLogout}
-                    className="w-full py-3.5 px-6 rounded-full bg-gray-900 dark:bg-white text-white dark:text-red-600 font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:opacity-95 active:scale-[0.99] transition-all"
-                >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                    </svg>
-                    <span>Log Out</span>
-                </button>
+                <div className="pt-2">
+                    <button
+                        type="button"
+                        onClick={onLogout}
+                        className="w-full py-3.5 px-6 rounded-full bg-gray-900 dark:bg-white text-white dark:text-red-600 font-semibold text-sm flex items-center justify-center gap-2 shadow-sm hover:opacity-95 active:scale-[0.99] transition-all"
+                    >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                        </svg>
+                        <span>Log Out</span>
+                    </button>
+                </div>
             )}
 
-            {/* GROUP 5: EXTERNAL ACCOUNT DELETION LINK */}
-            <div className="pt-2 text-center">
-                <a
-                    href="/delete-account"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:underline"
-                >
-                    <span>Delete Account</span>
-                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                    </svg>
-                </a>
-                <p className="text-[11px] text-gray-400 dark:text-slate-500 mt-1">
-                    Opens the permanent account deletion page in your browser
+            {/* GROUP 5: DANGER ZONE / EXTERNAL ACCOUNT DELETION LINK */}
+            <div className="pt-4 mt-2 border-t border-gray-200/70 dark:border-white/10 space-y-2">
+                <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">
+                    Danger Zone
                 </p>
+                <div className="rounded-3xl bg-red-50/70 dark:bg-red-950/20 border border-red-200/80 dark:border-red-900/40 p-4 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                        <p className="text-sm font-bold text-red-700 dark:text-red-400">
+                            Delete Account
+                        </p>
+                        <p className="text-[11px] text-red-600/80 dark:text-red-300/75 mt-0.5 leading-relaxed">
+                            Opens the permanent account deletion page in your browser
+                        </p>
+                    </div>
+                    <a
+                        href="/delete-account"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs font-semibold transition-all shadow-xs"
+                    >
+                        <span>Delete</span>
+                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                        </svg>
+                    </a>
+                </div>
             </div>
         </div>
     );

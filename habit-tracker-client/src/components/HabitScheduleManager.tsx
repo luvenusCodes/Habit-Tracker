@@ -33,8 +33,25 @@ const SHORT_DAY_LABELS: Record<DayOfWeek, string> = {
     Sunday: 'Sun',
 };
 
+const REMINDER_OPTIONS: { value: string; label: string }[] = [
+    { value: '', label: 'None' },
+    { value: '0', label: 'At start time' },
+    { value: '5', label: '5 mins before' },
+    { value: '10', label: '10 mins before' },
+    { value: '15', label: '15 mins before' },
+    { value: '30', label: '30 mins before' },
+    { value: '60', label: '1 hour before' },
+];
+
+const formatReminderLabel = (minutes?: number | null): string | null => {
+    if (minutes === null || minutes === undefined) return null;
+    if (minutes === 0) return 'At start';
+    if (minutes === 60) return '1h before';
+    return `${minutes}m before`;
+};
+
 const getTodayDayOfWeek = (): DayOfWeek => {
-    const jsDay = new Date().getDay(); // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+    const jsDay = new Date().getDay();
     return DAYS_OF_WEEK[jsDay === 0 ? 6 : jsDay - 1];
 };
 
@@ -83,6 +100,7 @@ export const HabitScheduleManager = ({ habitId, habitName }: HabitScheduleManage
     const [timingMode, setTimingMode] = useState<'duration' | 'end_time'>('duration');
     const [durationMinutes, setDurationMinutes] = useState<number>(30);
     const [endTime, setEndTime] = useState<string>('08:30');
+    const [reminderMinutes, setReminderMinutes] = useState<string>('15');
 
     const loadSchedules = useCallback(async () => {
         try {
@@ -131,6 +149,8 @@ export const HabitScheduleManager = ({ habitId, habitName }: HabitScheduleManage
             return;
         }
 
+        const parsedReminder = reminderMinutes === '' ? null : Number(reminderMinutes);
+
         try {
             setSubmitting(true);
             setError(null);
@@ -144,6 +164,7 @@ export const HabitScheduleManager = ({ habitId, habitName }: HabitScheduleManage
                     start_time: `${startTime}:00`,
                     end_time: timingMode === 'end_time' ? `${endTime}:00` : null,
                     duration_minutes: timingMode === 'duration' ? Number(durationMinutes) : null,
+                    reminder_minutes_before: parsedReminder,
                     status: 'Active',
                     allow_overlap: allowOverlap,
                 });
@@ -260,12 +281,13 @@ export const HabitScheduleManager = ({ habitId, habitName }: HabitScheduleManage
                     {schedules.map((sch) => {
                         const isBusy = busyScheduleId === sch.schedule_id;
                         const isActive = sch.status === 'Active';
+                        const reminderTag = formatReminderLabel(sch.reminder_minutes_before);
                         return (
                             <li
                                 key={sch.schedule_id}
                                 className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-600/70 text-xs"
                             >
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-semibold text-gray-800 dark:text-gray-100 w-20">
                                         {sch.day_of_week}
                                     </span>
@@ -281,6 +303,17 @@ export const HabitScheduleManager = ({ habitId, habitName }: HabitScheduleManage
                                         {isOvernightSlot(sch.start_time, sch.end_time, sch.duration_minutes) && (
                                             <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                                                 Next day
+                                            </span>
+                                        )}
+                                        {reminderTag && (
+                                            <span
+                                                title="Reminder enabled"
+                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded bg-indigo-50 dark:bg-emerald-900/30 text-indigo-700 dark:text-emerald-300 border border-indigo-200/80 dark:border-emerald-800"
+                                            >
+                                                <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="currentColor">
+                                                    <path d="M12 22a2.5 2.5 0 002.45-2h-4.9A2.5 2.5 0 0012 22zm6-6v-5c0-3.07-1.63-5.64-4.5-6.32V4a1.5 1.5 0 00-3 0v.68C7.64 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" />
+                                                </svg>
+                                                {reminderTag}
                                             </span>
                                         )}
                                     </span>
@@ -368,7 +401,7 @@ export const HabitScheduleManager = ({ habitId, habitName }: HabitScheduleManage
                     </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-end">
                     <div>
                         <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
                             Start Time
@@ -434,6 +467,23 @@ export const HabitScheduleManager = ({ habitId, habitName }: HabitScheduleManage
                             />
                         </div>
                     )}
+
+                    <div>
+                        <label className="block text-[11px] font-medium text-gray-600 dark:text-gray-300 mb-1">
+                            Remind Me
+                        </label>
+                        <select
+                            value={reminderMinutes}
+                            onChange={(e) => setReminderMinutes(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg text-xs text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                            {REMINDER_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
                 </div>
 
                 {timingMode === 'end_time' && isOvernightSlot(startTime, endTime) && (

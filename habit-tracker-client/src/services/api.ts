@@ -3,10 +3,10 @@ import type { HabitAnalyticsResponse } from '../types';
 import type { HabitSchedule, CreateSchedulePayload } from '../types';
 import type { OccurrenceHistoryItem } from '../types';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
 // Helper function to get authorization Headers
-const getAuthHeaders = (): HeadersInit => {
+export const getAuthHeaders = (): HeadersInit => {
     const token = localStorage.getItem('access_token');
     return {
         'Content-Type': 'application/json',
@@ -397,7 +397,7 @@ export const deleteCurrentAccount = async (): Promise<{ message: string }> => {
     }
 
     return data;
-}
+};
 
 export const getHabitAnalytics = async (days: number = 30): Promise<HabitAnalyticsResponse> => {
     const response = await fetch(`${API_BASE_URL}/occurrences/analytics?days=${days}`, {

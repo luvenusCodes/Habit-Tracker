@@ -1,14 +1,16 @@
 import os
+import re
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from storage.connection import get_db_connection
 
-from routers import auth, habits, categories, users, schedules, occurrences, goals
+from routers import auth, habits, categories, users, schedules, occurrences, goals, notifications
 
 import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 load_dotenv(override=False)
 
@@ -27,6 +29,45 @@ app = FastAPI(
 )
 
 logger = logging.getLogger(__name__)
+
+SENSITIVE_DB_PATTERNS = re.compile(
+    r"(mysql|sql syntax|1064|1451|1062|foreign key|duplicate entry|traceback|database error)",
+    re.IGNORECASE,
+)
+
+def _cors_headers_for_request(request: Request) -> dict:
+    origin = request.headers.get("origin", "")
+    if origin in allowed_origins or (
+        ENVIRONMENT != "production" and re.match(r"^https?://(localhost|127\0.\.0\.1)(:\d+)?$", origin)
+    ):
+        return {
+            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Credentials": "true",
+        }
+    return {}
+
+@app.exception_handler(StarletteHTTPException)
+async def sanitized_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    detail = str(exc.detail)
+    status_code = exc.status_code
+
+    if SENSITIVE_DB_PATTERNS.search(detail):
+        logger.error("Sanitized leaked DB error on %s %s: %s", request.method, request.url.path, detail)
+        if "1062" in detail or "duplicate entry" in detail.lower():
+            status_code = 400
+            detail = "This record already exists."
+        elif "1451" in detail or "foreign key" in detail.lower():
+            status_code = 400
+            detail = "Cannot complete this action because realted records exist."
+        else:
+            status_code = 500
+            detail = "An unexpected server error occurred. Please try again."
+
+    return JSONResponse(
+        status_code=status_code,
+        content={"detail": detail},
+        headers=_cors_headers_for_request(request),
+    ) 
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -73,6 +114,7 @@ app.include_router(users.router)
 app.include_router(schedules.router)
 app.include_router(occurrences.router)
 app.include_router(goals.router)
+app.include_router(notifications.router)
 
 
 @app.get("/")

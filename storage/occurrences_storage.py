@@ -149,6 +149,7 @@ def generate_occurrences_for_date(user_id: int, target_date_str: Optional[str] =
                 s.start_time,
                 s.end_time,
                 s.duration_minutes,
+                s.reminder_minutes_before,
                 h.habit_name,
                 h.priority,
                 h.measurement_type,
@@ -217,7 +218,17 @@ def generate_occurrences_for_date(user_id: int, target_date_str: Optional[str] =
                     scheduled_end_at,
                 ),
             )
+            new_occurrence_id = cursor.lastrowid
             generated_count += 1
+
+            if sch.get("reminder_minutes_before") is not None:
+                cursor.execute(
+                    """
+                    INSERT INTO occurrence_reminders (occurrence_id, minutes_before, status)
+                    VALUES (%s, %s, 'Active')
+                    """,
+                    (new_occurrence_id, int(sch["reminder_minutes_before"])),
+            )
 
         connection.commit()
 

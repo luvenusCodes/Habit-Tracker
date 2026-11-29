@@ -323,7 +323,39 @@ def delte_me(current_user: dict = Depends(get_current_user)):
         if not cursor.fetchone():
             raise HTTPException(status_code=404, detail="User account not found.")
 
-        cursor.execute("DELTE FROM users WHERE user_id =%s", (user_id,))
+        cleanup_queries = [
+            """
+            DELETE osh FROM occurrence_status_history osh
+            INNER JOIN habit_occurrences ho ON osh.occurrence_id = ho.occurrence_id
+            INNER JOIN habits h ON ho.habit_id = h.habit_id
+            WHERE h.user_id = %s
+            """,
+            """
+            DELETE ho FROM habit_occurrences ho
+            INNER JOIN habits h ON ho.habit_id = h.habit_id
+            WHERE h.user_id = %s
+            """,
+            """
+            DELETE hs FROM habit_schedule hs
+            INNER JOIN habits h ON hs.habit_id = h.habit_id
+            WHERE h.user_id = %s
+            """,
+            """
+            "DELETE FROM goals WHERE user_id =%s",
+            "DELETE FROM habits WHERE user_id = %s",
+            "DELETE FROM categories WHERE user_id = %s",
+            "DELETE FROM user_settings WHERE user_id = %s",
+            "DELETE FROM user_otps WHERE user_id = %s",
+            """
+        ]
+
+        for query in cleanup_queries:
+            try:
+                cursor.execute(query, (user_id,))
+            except Exception:
+                pass
+
+        cursor.execute("DELETE FROM users WHERE user_id =%s", (user_id,))
         connection.commit()
 
         return {"message": "Account and all associated data permanently delted."}
@@ -333,7 +365,7 @@ def delte_me(current_user: dict = Depends(get_current_user)):
     except Exception:
         if connection:
             connection.rollback()
-        logger.exeception("Error deleting user account")
+        logger.exeception("Error deleting user account user_id=%s", current_user.get("user_id"))
         raise HTTPException(status_code=500, detail="An unexpected server error occurred.")
     finally:
         if cursor:

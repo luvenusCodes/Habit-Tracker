@@ -1,16 +1,19 @@
-import bcrypt
-
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+import logging
 from typing import Optional
+
+import bcrypt
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, EmailStr, Field
 
 from routers.auth import get_current_user
 from storage.users_storage import (
     get_user_by_username,
     get_user_settings_from_db,
-    update_user_settings_in_db,
     update_user_profile_in_db,
+    update_user_settings_in_db,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/users", tags=["Users & Settings"])
 
@@ -34,14 +37,9 @@ class UserSettingsUpdate(BaseModel):
 
 
 class UserProfileUpdate(BaseModel):
-    username: Optional[str] = None
-    email: Optional[str] = None
+    username: Optional[str] = Field(default=None, min_length=3, max_length=50)
+    email: Optional[EmailStr] = None
     avatar_url: Optional[str] = Field(default=None, max_length=500_000)
-
-
-@router.get("/")
-def get_users():
-    return {"habits": []}
 
 
 class User:
@@ -95,7 +93,12 @@ def get_user_settings(current_user: dict = Depends(get_current_user)):
     if not user_id:
         raise HTTPException(status_code=401, detail="Could not resolve user identity")
 
-    settings = get_user_settings_from_db(user_id)
+    try:
+        settings = get_user_settings_from_db(user_id)
+    except Exception:
+        logger.exception("Failed to load settings for user_id=%s", user_id)
+        raise HTTPException(status_code=500, detail="Unable to load settings right now.")
+
     if not settings:
         raise HTTPException(status_code=404, detail="Settings not found")
     return settings
@@ -111,7 +114,12 @@ def update_user_settings(
         raise HTTPException(status_code=401, detail="Could not resolve user identity")
 
     update_data = settings.model_dump(exclude_unset=True)
-    updated_settings = update_user_settings_in_db(user_id, update_data)
+    try:
+        updated_settings = update_user_settings_in_db(user_id, update_data)
+    except Exception:
+        logger.exception("Failed to update settings for user_id=%s", user_id)
+        raise HTTPException(status_code=500, detail="Unable to save settings right now.")
+
     if not updated_settings:
         raise HTTPException(status_code=400, detail="Failed to update settings")
     return updated_settings
@@ -127,9 +135,29 @@ def update_user_profile(
         raise HTTPException(status_code=401, detail="Could not resolve user identity")
 
     update_data = profile.model_dump(exclude_unset=True)
-    updated_user = update_user_profile_in_db(user_id, update_data)
+    if "username" in update_data and update_data["username"] is not None:
+        update_data["username"] = update_data["username"].strip()
+    if "email" in update_data and update_data["email"] is not None:
+        update_data["email"] = str(update_data["email"]).strip().lower()
+
+    try:
+        updated_user = update_user_profile_in_db(user_id, update_data)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Failed to update profile for user_id=%s", user_id)
+        if "Duplicate entry" in str(exc) or "1062" in str(exc):
+            raise HTTPException(
+                status_code=400,
+                detail="That username or email address is already in use.",
+            )
+        raise HTTPException(status_code=500, detail="Unable to update profile right now.")
+
     if not updated_user:
-        raise HTTPException(status_code=400, detail="Failed to update profile")
+        raise HTTPException(
+            status_code=400,
+            detail="That username or email address is already in use.",
+        )
 
     return {
         "message": "Profile updated successfully",

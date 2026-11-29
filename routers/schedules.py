@@ -102,6 +102,7 @@ class ScheduleCreate(BaseModel):
     start_time: str
     end_time: Optional[str] = None
     duration_minutes: Optional[int] = None
+    reminder_minutes_before: Optional[int] = None
     status: Literal["Active", "Inactive"] = "Active"
     allow_overlap: bool = False
 
@@ -126,6 +127,12 @@ def create_schedule(schedule_data: ScheduleCreate, user_id: int = Depends(get_cu
         raise HTTPException(
             status_code=400,
             detail="duration_minutes must be greater than 0.",
+        )
+
+    if schedule_data.reminder_minutes_before is not None and schedule_data.reminder_minutes_before < 0:
+        raise HTTPException(
+            status_code=400,
+            detail="reminder_minutes_before must be 0 or greater.",
         )
 
     connection = None
@@ -212,9 +219,10 @@ def create_schedule(schedule_data: ScheduleCreate, user_id: int = Depends(get_cu
 
         insert_query = """
             INSERT INTO habit_schedule (
-                habit_id, day_of_week, start_time, end_time, duration_minutes, status
+                habit_id, day_of_week, start_time, end_time, duration_minutes,
+                reminder_minutes_before, status
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
         """
         cursor.execute(
             insert_query,
@@ -224,13 +232,14 @@ def create_schedule(schedule_data: ScheduleCreate, user_id: int = Depends(get_cu
                 schedule_data.start_time,
                 schedule_data.end_time,
                 schedule_data.duration_minutes,
+                schedule_data.reminder_minutes_before,
                 schedule_data.status,
             ),
         )
         connection.commit()
         new_schedule_id = cursor.lastrowid
 
-        # Auto-generate today's occurrence immediately if this active schedule matches today
+        # Auto-generate today's occurrence (and its reminder) immediately if this active schedule matches today
         today = date.today()
         if schedule_data.status == "Active" and schedule_data.day_of_week == today.strftime("%A"):
             try:
@@ -247,6 +256,7 @@ def create_schedule(schedule_data: ScheduleCreate, user_id: int = Depends(get_cu
                 "start_time": schedule_data.start_time,
                 "end_time": schedule_data.end_time,
                 "duration_minutes": schedule_data.duration_minutes,
+                "reminder_minutes_before": schedule_data.reminder_minutes_before,
                 "status": schedule_data.status,
             },
         }
@@ -286,7 +296,8 @@ def get_schedules_for_habit(habit_id: int, user_id: int = Depends(get_current_us
 
         cursor.execute(
             """
-            SELECT schedule_id, habit_id, day_of_week, start_time, end_time, duration_minutes, status, created_at
+            SELECT schedule_id, habit_id, day_of_week, start_time, end_time,
+                   duration_minutes, reminder_minutes_before, status, created_at
             FROM habit_schedule
             WHERE habit_id = %s
             ORDER BY FIELD(day_of_week, 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'),
@@ -306,6 +317,7 @@ def get_schedules_for_habit(habit_id: int, user_id: int = Depends(get_current_us
                     "start_time": _format_time_str(row.get("start_time")),
                     "end_time": _format_time_str(row.get("end_time")),
                     "duration_minutes": row.get("duration_minutes"),
+                    "reminder_minutes_before": row.get("reminder_minutes_before"),
                     "status": row["status"],
                     "created_at": str(row["created_at"]) if row.get("created_at") else None,
                 }
@@ -361,6 +373,19 @@ def update_schedule_status(
 
         today = date.today()
         if status_data.status == "Inactive":
+            cursor.execute(
+                """
+                UPDATE occurrence_reminders r
+                JOIN habit_occurrences o ON r.occurrence_id = o.occurrence_id
+                SET r.status = 'Cancelled', r.deleted_at = CURRENT_TIMESTAMP
+                WHERE o.schedule_id = %s
+                  AND o.user_id = %s
+                  AND o.occurrence_date >= %s
+                  AND o.status = 'Pending'
+                  AND r.deleted_at IS NULL
+                """,
+                (schedule_id, user_id, today),
+            )
             cursor.execute(
                 """
                 DELETE FROM habit_occurrences
@@ -424,6 +449,23 @@ def delete_schedule(schedule_id: int, user_id: int = Depends(get_current_user_id
         if not cursor.fetchone():
             raise HTTPException(status_code=404, detail="Schedule not found or unauthorized.")
 
+        today = date.today()
+
+        # Soft-delete pending reminders before deleting pending occurrences
+        cursor.execute(
+            """
+            UPDATE occurrence_reminders r
+            JOIN habit_occurrences o ON r.occurrence_id = o.occurrence_id
+            SET r.status = 'Cancelled', r.deleted_at = CURRENT_TIMESTAMP
+            WHERE o.schedule_id = %s
+              AND o.user_id = %s
+              AND o.occurrence_date >= %s
+              AND o.status = 'Pending'
+              AND r.deleted_at IS NULL
+            """,
+            (schedule_id, user_id, today),
+        )
+
         # Remove pending future/today occurrences first so they vanish from the dashboard
         cursor.execute(
             """
@@ -433,7 +475,7 @@ def delete_schedule(schedule_id: int, user_id: int = Depends(get_current_user_id
               AND occurrence_date >= %s
               AND status = 'Pending'
             """,
-            (schedule_id, user_id, date.today()),
+            (schedule_id, user_id, today),
         )
 
         cursor.execute(

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Login } from './components/Login';
 import { Register } from './components/Register';
 import { VerifyEmail } from './components/VerifyEmail';
@@ -20,10 +20,14 @@ import './App.css';
 type AuthView = 'login' | 'register' | 'verify-email' | 'forgot-password';
 
 function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() =>
+    Boolean(localStorage.getItem('access_token'))
+  );
   const [currentView, setCurrentView] = useState<AuthView>('login');
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<string>('');
-  const [username, setUsername] = useState<string | null>(null);
+  const [username, setUsername] = useState<string | null>(() =>
+    localStorage.getItem('username')
+  );
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => {
@@ -31,7 +35,17 @@ function App() {
     return localStorage.getItem(`habit_avatar_${userKey}`);
   });
 
-  const hydrateUserProfile = () => {
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('username');
+    setIsAuthenticated(false);
+    setUsername(null);
+    setUserEmail(null);
+    setAvatarUrl(null);
+    setActiveTab('dashboard');
+  }, []);
+
+  const hydrateUserProfile = useCallback(() => {
     getCurrentUser()
       .then((profile) => {
         if (profile?.email) {
@@ -48,14 +62,15 @@ function App() {
         }
       })
       .catch(() => {
-        // Keep existing session state if profile fetch fails transiently
+        // 401 is handled globally via auth:expired; keep session on transient network errors
       });
-  };
+  }, []);
 
   useEffect(() => {
     const cleanup = initThemeListener();
     const token = localStorage.getItem('access_token');
     const storedUsername = localStorage.getItem('username');
+
     if (token) {
       setIsAuthenticated(true);
       if (storedUsername) setUsername(storedUsername);
@@ -83,18 +98,25 @@ function App() {
         });
     }
 
-    return cleanup;
-  }, []);
+    const onAuthExpired = () => {
+      handleLogout();
+    };
 
-  const handleLogout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('username');
-    setIsAuthenticated(false);
-    setUsername(null);
-    setUserEmail(null);
-    setAvatarUrl(null);
-    setActiveTab('dashboard');
-  };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && localStorage.getItem('access_token')) {
+        hydrateUserProfile();
+      }
+    };
+
+    window.addEventListener('auth:expired', onAuthExpired);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      cleanup();
+      window.removeEventListener('auth:expired', onAuthExpired);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [handleLogout, hydrateUserProfile]);
 
   if (window.location.pathname === '/delete-account') {
     return <DeleteAccountPage />;

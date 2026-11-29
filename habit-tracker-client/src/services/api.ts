@@ -14,6 +14,26 @@ export const getAuthHeaders = (): HeadersInit => {
     };
 };
 
+// Centralized fetch wrapper for authenticated endpoints: clears stale tokens on 401
+export const authFetch = async (url: string, options: RequestInit = {}): Promise<Response> => {
+    const response = await fetch(url, {
+        ...options,
+        headers: {
+            ...getAuthHeaders(),
+            ...(options.headers || {}),
+        },
+    });
+
+    if (response.status === 401) {
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('username');
+        window.dispatchEvent(new Event('auth:expired'));
+        throw new Error('Session expired. Please sign in again.');
+    }
+
+    return response;
+};
+
 export async function loginWithGoogle(credential: string): Promise<{
     access_token: string;
     token_type: string;
@@ -61,9 +81,8 @@ export interface CategoryUpdatePayload {
 
 // Fetch all habits for the authenticated user
 export const getHabits = async (): Promise<Habit[]> => {
-    const response = await fetch(`${API_BASE_URL}/habits/`, {
+    const response = await authFetch(`${API_BASE_URL}/habits/`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -75,9 +94,8 @@ export const getHabits = async (): Promise<Habit[]> => {
 };
 
 export const createHabit = async (habitData: HabitCreatePayload): Promise<Habit> => {
-    const response = await fetch(`${API_BASE_URL}/habits/`, {
+    const response = await authFetch(`${API_BASE_URL}/habits/`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify(habitData),
     });
 
@@ -91,9 +109,8 @@ export const createHabit = async (habitData: HabitCreatePayload): Promise<Habit>
 };
 
 export const updateHabit = async (habitId: number, habitData: HabitUpdatePayload): Promise<void> => {
-    const response = await fetch(`${API_BASE_URL}/habits/${habitId}`, {
+    const response = await authFetch(`${API_BASE_URL}/habits/${habitId}`, {
         method: 'PUT',
-        headers: getAuthHeaders(),
         body: JSON.stringify(habitData),
     });
 
@@ -104,9 +121,8 @@ export const updateHabit = async (habitId: number, habitData: HabitUpdatePayload
 };
 
 export const deleteHabit = async (habitId: number): Promise<void> => {
-    const response = await fetch(`${API_BASE_URL}/habits/${habitId}`, {
+    const response = await authFetch(`${API_BASE_URL}/habits/${habitId}`, {
         method: 'DELETE',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -117,9 +133,8 @@ export const deleteHabit = async (habitId: number): Promise<void> => {
 
 // Categories API
 export const getCategories = async (): Promise<Category[]> => {
-    const response = await fetch(`${API_BASE_URL}/categories/`, {
+    const response = await authFetch(`${API_BASE_URL}/categories/`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -131,9 +146,8 @@ export const getCategories = async (): Promise<Category[]> => {
 };
 
 export const createCategory = async (categoryData: CategoryCreatePayload): Promise<Category> => {
-    const response = await fetch(`${API_BASE_URL}/categories/`, {
+    const response = await authFetch(`${API_BASE_URL}/categories/`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify(categoryData),
     });
 
@@ -150,9 +164,8 @@ export const updateCategory = async (
     categoryId: number,
     categoryData: CategoryUpdatePayload
 ): Promise<void> => {
-    const response = await fetch(`${API_BASE_URL}/categories/${categoryId}`, {
+    const response = await authFetch(`${API_BASE_URL}/categories/${categoryId}`, {
         method: 'PUT',
-        headers: getAuthHeaders(),
         body: JSON.stringify(categoryData),
     });
 
@@ -163,9 +176,8 @@ export const updateCategory = async (
 };
 
 export const deleteCategory = async (categoryId: number): Promise<void> => {
-    const response = await fetch(`${API_BASE_URL}/categories/${categoryId}`, {
+    const response = await authFetch(`${API_BASE_URL}/categories/${categoryId}`, {
         method: 'DELETE',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -193,9 +205,8 @@ export interface ScoreSummaryResponse {
 // Occurrence API
 export const getOccurrencesByDate = async (dateStr?: string): Promise<OccurrenceResponse> => {
     const query = dateStr ? `?date_str=${dateStr}` : '';
-    const response = await fetch(`${API_BASE_URL}/occurrences/${query}`, {
+    const response = await authFetch(`${API_BASE_URL}/occurrences/${query}`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -206,9 +217,8 @@ export const getOccurrencesByDate = async (dateStr?: string): Promise<Occurrence
 };
 
 export const generateOccurrencesForDate = async (targetDate?: string): Promise<any> => {
-    const response = await fetch(`${API_BASE_URL}/occurrences/generate`, {
+    const response = await authFetch(`${API_BASE_URL}/occurrences/generate`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ target_date: targetDate || null }),
     });
 
@@ -225,9 +235,8 @@ export const updateOccurrenceStatus = async (
     status: 'Done' | 'Not Done' | 'Skipped' | 'Cancelled',
     reason?: string
 ): Promise<any> => {
-    const response = await fetch(`${API_BASE_URL}/occurrences/${occurrenceId}/status`, {
+    const response = await authFetch(`${API_BASE_URL}/occurrences/${occurrenceId}/status`, {
         method: 'PATCH',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ status, reason: reason || null }),
     });
 
@@ -241,9 +250,8 @@ export const updateOccurrenceStatus = async (
 
 export const getScoreSummary = async (dateStr?: string): Promise<ScoreSummaryResponse> => {
     const query = dateStr ? `?date_str=${dateStr}` : '';
-    const response = await fetch(`${API_BASE_URL}/occurrences/score-summary${query}`, {
+    const response = await authFetch(`${API_BASE_URL}/occurrences/score-summary${query}`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -373,9 +381,8 @@ export const resetPassword = async (data: ResetPasswordPayload): Promise<{ messa
 };
 
 export const getCurrentUser = async (): Promise<User> => {
-    const response = await fetch(`${API_BASE_URL}/auth/me`, {
+    const response = await authFetch(`${API_BASE_URL}/auth/me`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -386,9 +393,8 @@ export const getCurrentUser = async (): Promise<User> => {
 };
 
 export const deleteCurrentAccount = async (): Promise<{ message: string }> => {
-    const response = await fetch(`${API_BASE_URL}/auth/me`, {
+    const response = await authFetch(`${API_BASE_URL}/auth/me`, {
         method: 'DELETE',
-        headers: getAuthHeaders(),
     });
 
     const data = await response.json().catch(() => ({}));
@@ -400,9 +406,8 @@ export const deleteCurrentAccount = async (): Promise<{ message: string }> => {
 };
 
 export const getHabitAnalytics = async (days: number = 30): Promise<HabitAnalyticsResponse> => {
-    const response = await fetch(`${API_BASE_URL}/occurrences/analytics?days=${days}`, {
+    const response = await authFetch(`${API_BASE_URL}/occurrences/analytics?days=${days}`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
 
     if (!response.ok) {
@@ -430,9 +435,8 @@ export class ScheduleCollisionError extends Error {
 }
 
 export const getHabitSchedules = async (habitId: number): Promise<HabitSchedule[]> => {
-    const response = await fetch(`${API_BASE_URL}/schedules/habit/${habitId}`, {
+    const response = await authFetch(`${API_BASE_URL}/schedules/habit/${habitId}`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
     if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
@@ -445,9 +449,8 @@ export const getHabitSchedules = async (habitId: number): Promise<HabitSchedule[
 export const createHabitSchedule = async (
     payload: CreateSchedulePayload & { allow_overlap?: boolean }
 ) => {
-    const response = await fetch(`${API_BASE_URL}/schedules/`, {
+    const response = await authFetch(`${API_BASE_URL}/schedules/`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify(payload),
     });
     if (!response.ok) {
@@ -472,9 +475,8 @@ export const updateHabitScheduleStatus = async (
     scheduleId: number,
     status: 'Active' | 'Inactive'
 ) => {
-    const response = await fetch(`${API_BASE_URL}/schedules/${scheduleId}/status`, {
+    const response = await authFetch(`${API_BASE_URL}/schedules/${scheduleId}/status`, {
         method: 'PATCH',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ status }),
     });
     if (!response.ok) {
@@ -485,9 +487,8 @@ export const updateHabitScheduleStatus = async (
 };
 
 export const deleteHabitSchedule = async (scheduleId: number) => {
-    const response = await fetch(`${API_BASE_URL}/schedules/${scheduleId}`, {
+    const response = await authFetch(`${API_BASE_URL}/schedules/${scheduleId}`, {
         method: 'DELETE',
-        headers: getAuthHeaders(),
     });
     if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
@@ -507,9 +508,8 @@ export const carryForwardOccurrence = async (
     occurrenceId: number,
     payload: CarryForwardPayload = {}
 ) => {
-    const response = await fetch(`${API_BASE_URL}/occurrences/${occurrenceId}/carry-forward`, {
+    const response = await authFetch(`${API_BASE_URL}/occurrences/${occurrenceId}/carry-forward`, {
         method: 'POST',
-        headers: getAuthHeaders(),
         body: JSON.stringify(payload),
     });
     if (!response.ok) {
@@ -522,9 +522,8 @@ export const carryForwardOccurrence = async (
 export const getOccurrenceHistory = async (
     occurrenceId: number
 ): Promise<OccurrenceHistoryItem[]> => {
-    const response = await fetch(`${API_BASE_URL}/occurrences/${occurrenceId}/history`, {
+    const response = await authFetch(`${API_BASE_URL}/occurrences/${occurrenceId}/history`, {
         method: 'GET',
-        headers: getAuthHeaders(),
     });
     if (!response.ok) {
         const errData = await response.json().catch(() => ({}));

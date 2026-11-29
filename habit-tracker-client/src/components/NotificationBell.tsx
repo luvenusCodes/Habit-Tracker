@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
     clearAllNotifications,
     dismissNotification,
@@ -21,7 +22,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     const [notifications, setNotifications] = useState<AppNotification[]>([]);
     const [isOpen, setIsOpen] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [isMobile, setIsMobile] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.innerWidth < 768 : false
+    );
     const containerRef = useRef<HTMLDivElement | null>(null);
+    const panelRef = useRef<HTMLDivElement | null>(null);
 
     const loadNotifications = async () => {
         try {
@@ -32,6 +37,12 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
             setLoading(false);
         }
     };
+
+    useEffect(() => {
+        const handleResize = () => setIsMobile(window.innerWidth < 768);
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
 
     useEffect(() => {
         loadNotifications();
@@ -50,7 +61,10 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
 
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+            const target = event.target as Node;
+            const clickedInsideTrigger = containerRef.current?.contains(target);
+            const clickedInsidePanel = panelRef.current?.contains(target);
+            if (!clickedInsideTrigger && !clickedInsidePanel) {
                 setIsOpen(false);
             }
         };
@@ -59,6 +73,16 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         }
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [isOpen]);
+
+    useEffect(() => {
+        if (isOpen && isMobile) {
+            const originalOverflow = document.body.style.overflow;
+            document.body.style.overflow = 'hidden';
+            return () => {
+                document.body.style.overflow = originalOverflow;
+            };
+        }
+    }, [isOpen, isMobile]);
 
     const unreadCount = useMemo(
         () => notifications.filter((n) => !n.is_read).length,
@@ -160,6 +184,198 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         }
     };
 
+    const panelContent = (
+        <div
+            ref={panelRef}
+            className={
+                isMobile
+                    ? 'fixed inset-0 z-100 flex flex-col bg-white dark:bg-[#13151b] overflow-hidden'
+                    : `absolute ${align === 'left' ? 'left-0' : 'right-0'
+                    } mt-2.5 w-97.5 max-h-135 bg-white dark:bg-[#191b22] rounded-3xl border border-gray-200 dark:border-white/10 shadow-2xl z-50 flex flex-col overflow-hidden`
+            }
+        >
+            {/* Header */}
+            <div className="px-5 pt-4 pb-3.5 border-b border-gray-200/80 dark:border-white/10 bg-white dark:bg-[#191b22] shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                        {isMobile && (
+                            <button
+                                type="button"
+                                onClick={() => setIsOpen(false)}
+                                aria-label="Close notifications"
+                                className="p-1.5 -ml-1.5 rounded-xl text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
+                            >
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2.2}
+                                        d="M15 19l-7-7 7-7"
+                                    />
+                                </svg>
+                            </button>
+                        )}
+                        <h3 className="text-lg md:text-base font-bold tracking-tight text-gray-900 dark:text-white">
+                            Notifications
+                        </h3>
+                        {unreadCount > 0 && (
+                            <span className="min-w-5.5 h-5 px-2 rounded-full bg-indigo-600 dark:bg-emerald-500 text-white dark:text-gray-950 text-[11px] font-bold flex items-center justify-center">
+                                {unreadCount}
+                            </span>
+                        )}
+                    </div>
+
+                    {notifications.length > 0 && (
+                        <div className="flex items-center gap-3">
+                            {unreadCount > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleMarkAllRead}
+                                    className="text-xs font-semibold text-indigo-600 dark:text-emerald-400 hover:underline"
+                                >
+                                    Mark all read
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handleClearAll}
+                                className="text-xs font-medium text-gray-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
+                            >
+                                Clear all
+                            </button>
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto flex flex-col">
+                {loading && notifications.length === 0 ? (
+                    <div className="flex-1 flex items-center justify-center py-16 text-center text-xs text-gray-500 dark:text-slate-400">
+                        Loading notifications...
+                    </div>
+                ) : notifications.length === 0 ? (
+                    /* Zen Empty State */
+                    <div className="flex-1 min-h-85 px-8 py-12 flex flex-col items-center justify-center text-center bg-white dark:bg-[#13151b] md:dark:bg-[#191b22]">
+                        <svg
+                            className="w-28 h-28 mb-5 text-slate-300 dark:text-slate-600"
+                            viewBox="0 0 120 120"
+                            fill="none"
+                        >
+                            <ellipse cx="60" cy="102" rx="34" ry="6" fill="currentColor" opacity="0.35" />
+                            <circle cx="60" cy="100" r="7" fill="currentColor" opacity="0.65" />
+                            <circle cx="60" cy="18" r="6" fill="currentColor" opacity="0.7" />
+                            <path
+                                d="M60 22C39 22 28 36 28 57v21l-7 8c-2 2.2-.4 6 2.6 6h72.8c3 0 4.6-3.8 2.6-6l-7-8V57c0-21-11-35-32-35z"
+                                fill="currentColor"
+                                opacity="0.25"
+                                stroke="currentColor"
+                                strokeWidth="3"
+                            />
+                            <path
+                                d="M44 42c4-7 11-11 19-11"
+                                stroke="#ffffff"
+                                strokeWidth="3.5"
+                                strokeLinecap="round"
+                                opacity="0.7"
+                            />
+                            <path
+                                d="M46 61c1.5 2.5 4.5 2.5 6 0M68 61c1.5 2.5 4.5 2.5 6 0"
+                                stroke="currentColor"
+                                strokeWidth="2.6"
+                                strokeLinecap="round"
+                            />
+                            <path
+                                d="M55 66c3 2.5 7 2.5 10 0"
+                                stroke="currentColor"
+                                strokeWidth="2.6"
+                                strokeLinecap="round"
+                            />
+                        </svg>
+
+                        <h4 className="text-base font-bold text-gray-900 dark:text-white">
+                            No notifications
+                        </h4>
+                        <p className="text-xs text-gray-500 dark:text-slate-400 mt-1.5 leading-relaxed max-w-60">
+                            It&apos;s a little quiet around these parts right now. Enjoy the zen.
+                        </p>
+                    </div>
+                ) : (
+                    /* Chronological Grouped Feed */
+                    <div className="p-3 md:p-2 space-y-3">
+                        {groupedNotifications.map((group) => (
+                            <div key={group.label} className="space-y-1.5">
+                                <p className="px-2.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">
+                                    {group.label}
+                                </p>
+                                <div className="space-y-1.5">
+                                    {group.items.map((item) => (
+                                        <div
+                                            key={item.notification_id}
+                                            onClick={() => handleSelect(item)}
+                                            role="button"
+                                            tabIndex={0}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    handleSelect(item);
+                                                }
+                                            }}
+                                            className={`group p-3 rounded-2xl border flex items-center gap-3 cursor-pointer transition-all ${!item.is_read
+                                                ? 'bg-indigo-50/60 dark:bg-emerald-500/6 border-indigo-200/70 dark:border-emerald-400/20'
+                                                : 'bg-white dark:bg-white/2 border-gray-200/70 dark:border-white/8 hover:bg-gray-50 dark:hover:bg-white/5'
+                                                }`}
+                                        >
+                                            {renderCategoryTile(item.type)}
+
+                                            <div className="min-w-0 flex-1">
+                                                <p className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                                                    {item.title}
+                                                </p>
+                                                <p className="text-xs text-gray-600 dark:text-slate-300 leading-snug line-clamp-2 mt-0.5">
+                                                    {item.message}
+                                                </p>
+                                            </div>
+
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                {!item.is_read && (
+                                                    <span
+                                                        className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-emerald-400"
+                                                        aria-label="Unread"
+                                                    />
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleDismiss(e, item.notification_id)}
+                                                    aria-label="Dismiss notification"
+                                                    title="Dismiss"
+                                                    className="p-1 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-200/60 dark:hover:bg-white/10 transition-colors"
+                                                >
+                                                    <svg
+                                                        className="w-3.5 h-3.5"
+                                                        fill="none"
+                                                        stroke="currentColor"
+                                                        viewBox="0 0 24 24"
+                                                    >
+                                                        <path
+                                                            strokeLinecap="round"
+                                                            strokeLinejoin="round"
+                                                            strokeWidth={2.2}
+                                                            d="M6 18L18 6M6 6l12 12"
+                                                        />
+                                                    </svg>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+
     return (
         <div ref={containerRef} className="relative">
             {/* Neumorphic Bell Trigger */}
@@ -189,198 +405,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                 )}
             </button>
 
-            {/* App-Consistent Notifications Sheet / Popover */}
-            {isOpen && (
-                <div
-                    className={`fixed inset-0 md:inset-auto md:absolute ${align === 'left' ? 'md:left-0' : 'md:right-0'
-                        } md:mt-2.5 md:w-97.5 md:max-h-135 bg-gray-50 dark:bg-[#13151b] md:bg-white md:dark:bg-[#191b22] md:rounded-3xl border border-gray-200 dark:border-white/10 shadow-2xl z-50 flex flex-col overflow-hidden`}
-                >
-                    {/* Header */}
-                    <div className="px-5 pt-4 pb-3.5 border-b border-gray-200/80 dark:border-white/10 bg-white dark:bg-[#191b22]">
-                        <div className="flex items-center justify-between mb-2 md:hidden">
-                            <button
-                                type="button"
-                                onClick={() => setIsOpen(false)}
-                                aria-label="Close notifications"
-                                className="p-1.5 -ml-1.5 rounded-xl text-gray-700 dark:text-slate-200 hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
-                            >
-                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M15 19l-7-7 7-7" />
-                                </svg>
-                            </button>
-                            {notifications.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={handleClearAll}
-                                    className="text-xs font-semibold text-gray-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
-                                >
-                                    Clear all
-                                </button>
-                            )}
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2.5">
-                                <h3 className="text-xl md:text-base font-bold tracking-tight text-gray-900 dark:text-white">
-                                    Notifications
-                                </h3>
-                                {unreadCount > 0 && (
-                                    <span className="min-w-5.5 h-5 px-2 rounded-full bg-indigo-600 dark:bg-emerald-500 text-white dark:text-gray-950 text-[11px] font-bold flex items-center justify-center">
-                                        {unreadCount}
-                                    </span>
-                                )}
-                            </div>
-
-                            {notifications.length > 0 && (
-                                <div className="flex items-center gap-3">
-                                    {unreadCount > 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={handleMarkAllRead}
-                                            className="text-xs font-semibold text-indigo-600 dark:text-emerald-400 hover:underline"
-                                        >
-                                            Mark all read
-                                        </button>
-                                    )}
-                                    <button
-                                        type="button"
-                                        onClick={handleClearAll}
-                                        className="hidden md:inline text-xs font-medium text-gray-400 hover:text-rose-500 transition-colors"
-                                    >
-                                        Clear all
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Body */}
-                    <div className="flex-1 overflow-y-auto">
-                        {loading && notifications.length === 0 ? (
-                            <div className="py-16 text-center text-xs text-gray-500 dark:text-slate-400">
-                                Loading notifications...
-                            </div>
-                        ) : notifications.length === 0 ? (
-                            /* Zen Empty State */
-                            <div className="h-full min-h-85 px-8 py-12 flex flex-col items-center justify-center text-center bg-white dark:bg-[#191b22]">
-                                <svg
-                                    className="w-24 h-24 mb-5 text-slate-300 dark:text-slate-600"
-                                    viewBox="0 0 120 120"
-                                    fill="none"
-                                >
-                                    <ellipse cx="60" cy="102" rx="34" ry="6" fill="currentColor" opacity="0.35" />
-                                    <circle cx="60" cy="100" r="7" fill="currentColor" opacity="0.65" />
-                                    <circle cx="60" cy="18" r="6" fill="currentColor" opacity="0.7" />
-                                    <path
-                                        d="M60 22C39 22 28 36 28 57v21l-7 8c-2 2.2-.4 6 2.6 6h72.8c3 0 4.6-3.8 2.6-6l-7-8V57c0-21-11-35-32-35z"
-                                        fill="currentColor"
-                                        opacity="0.25"
-                                        stroke="currentColor"
-                                        strokeWidth="3"
-                                    />
-                                    <path
-                                        d="M44 42c4-7 11-11 19-11"
-                                        stroke="#ffffff"
-                                        strokeWidth="3.5"
-                                        strokeLinecap="round"
-                                        opacity="0.7"
-                                    />
-                                    <path
-                                        d="M46 61c1.5 2.5 4.5 2.5 6 0M68 61c1.5 2.5 4.5 2.5 6 0"
-                                        stroke="currentColor"
-                                        strokeWidth="2.6"
-                                        strokeLinecap="round"
-                                    />
-                                    <path
-                                        d="M55 66c3 2.5 7 2.5 10 0"
-                                        stroke="currentColor"
-                                        strokeWidth="2.6"
-                                        strokeLinecap="round"
-                                    />
-                                </svg>
-
-                                <h4 className="text-sm font-bold text-gray-900 dark:text-white">
-                                    No notifications
-                                </h4>
-                                <p className="text-xs text-gray-500 dark:text-slate-400 mt-1.5 leading-relaxed max-w-57.5">
-                                    It&apos;s a little quiet around these parts right now. Enjoy the zen.
-                                </p>
-                            </div>
-                        ) : (
-                            /* Chronological Grouped Feed */
-                            <div className="p-3 md:p-2 space-y-3">
-                                {groupedNotifications.map((group) => (
-                                    <div key={group.label} className="space-y-1.5">
-                                        <p className="px-2.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">
-                                            {group.label}
-                                        </p>
-                                        <div className="space-y-1.5">
-                                            {group.items.map((item) => (
-                                                <div
-                                                    key={item.notification_id}
-                                                    onClick={() => handleSelect(item)}
-                                                    role="button"
-                                                    tabIndex={0}
-                                                    onKeyDown={(e) => {
-                                                        if (e.key === 'Enter' || e.key === ' ') {
-                                                            handleSelect(item);
-                                                        }
-                                                    }}
-                                                    className={`group p-3 rounded-2xl border flex items-center gap-3 cursor-pointer transition-all ${!item.is_read
-                                                        ? 'bg-indigo-50/60 dark:bg-emerald-500/6 border-indigo-200/70 dark:border-emerald-400/20'
-                                                        : 'bg-white dark:bg-white/2 border-gray-200/70 dark:border-white/8 hover:bg-gray-50 dark:hover:bg-white/5'
-                                                        }`}
-                                                >
-                                                    {renderCategoryTile(item.type)}
-
-                                                    <div className="min-w-0 flex-1">
-                                                        <p className="text-xs font-bold text-gray-900 dark:text-white truncate">
-                                                            {item.title}
-                                                        </p>
-                                                        <p className="text-xs text-gray-600 dark:text-slate-300 leading-snug line-clamp-2 mt-0.5">
-                                                            {item.message}
-                                                        </p>
-                                                    </div>
-
-                                                    <div className="flex items-center gap-2 shrink-0">
-                                                        {!item.is_read && (
-                                                            <span
-                                                                className="w-2 h-2 rounded-full bg-indigo-600 dark:bg-emerald-400"
-                                                                aria-label="Unread"
-                                                            />
-                                                        )}
-                                                        <button
-                                                            type="button"
-                                                            onClick={(e) => handleDismiss(e, item.notification_id)}
-                                                            aria-label="Dismiss notification"
-                                                            title="Dismiss"
-                                                            className="p-1 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-200/60 dark:hover:bg-white/10 transition-colors"
-                                                        >
-                                                            <svg
-                                                                className="w-3.5 h-3.5"
-                                                                fill="none"
-                                                                stroke="currentColor"
-                                                                viewBox="0 0 24 24"
-                                                            >
-                                                                <path
-                                                                    strokeLinecap="round"
-                                                                    strokeLinejoin="round"
-                                                                    strokeWidth={2.2}
-                                                                    d="M6 18L18 6M6 6l12 12"
-                                                                />
-                                                            </svg>
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                </div>
-            )}
+            {isOpen && (isMobile ? createPortal(panelContent, document.body) : panelContent)}
         </div>
     );
 };

@@ -481,7 +481,7 @@ def update_schedule_timing(
                 """
                 SELECT s.schedule_id, h.habit_name, s.start_time, s.end_time, s.duration_minutes
                 FROM habit_schedule s
-                JOIN habits h 0N s.habit_id = h.habit_id
+                JOIN habits h ON s.habit_id = h.habit_id
                 WHERE h.user_id = %s
                     AND h.deleted_at IS NULL
                     AND s.status = 'Active'

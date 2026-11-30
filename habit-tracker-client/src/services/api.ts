@@ -275,16 +275,24 @@ export interface LoginPayload {
     password: string;
 }
 
-export const registerUser = async (data: RegisterPayload): Promise<any> => {
+export const registerUser = async (payload: {
+    username: string;
+    email: string;
+    password: string;
+    accepted_terms: boolean;
+}) => {
     const response = await fetch(`${API_BASE_URL}/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body: JSON.stringify(payload),
     });
 
     if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.detail || 'Registration failed');
+        const errData = await response.json().catch(() => ({}));
+        const detail = Array.isArray(errData.detail)
+            ? errData.detail[0]?.msg
+            : errData.detail;
+        throw new Error(detail || 'Registration failed');
     }
 
     return response.json();
@@ -602,4 +610,38 @@ export const getOccurrenceHistory = async (
     }
     const data = await response.json();
     return data.history || [];
+};
+
+export interface AppReleaseAnnouncement {
+    release_id: number;
+    version_code: string;
+    title: string;
+    summary: string;
+    feature_highlights: string[];
+    published_at?: string | null;
+    is_read: boolean;
+    read_at?: string | null;
+}
+
+export const fetchReleaseAnnouncements = async (): Promise<{
+    unread_count: number;
+    announcements: AppReleaseAnnouncement[];
+}> => {
+    const response = await authFetch(`${API_BASE_URL}/releases/announcements`);
+    if (!response.ok) {
+        return { unread_count: 0, announcements: [] };
+    }
+    return response.json();
+};
+
+export const markReleaseAnnouncementRead = async (releaseId: number): Promise<void> => {
+    await authFetch(`${API_BASE_URL}/releases/${releaseId}/read`, {
+        method: 'PATCH',
+    });
+};
+
+export const markAllReleaseAnnouncementsRead = async (): Promise<void> => {
+    await authFetch(`${API_BASE_URL}/releases/read-all`, {
+        method: 'PATCH',
+    });
 };

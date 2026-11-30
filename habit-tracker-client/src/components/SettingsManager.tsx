@@ -7,6 +7,7 @@ import {
 import { getCurrentUser } from '../services/api';
 import type { UserSettings } from '../types/settings';
 import { applyTheme, type ThemePreference } from '../utils/theme';
+import { LegalContentModal, type LegalTopic } from './LegalContentModal';
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -94,6 +95,9 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     const [loading, setLoading] = useState<boolean>(true);
     const [saving, setSaving] = useState<boolean>(false);
     const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+    // Legal & Help modal state
+    const [legalModalTopic, setLegalModalTopic] = useState<LegalTopic | null>(null);
 
     // Profile & Avatar states
     const [username, setUsername] = useState<string>(() => localStorage.getItem('username') || '');
@@ -405,8 +409,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
             {banner && (
                 <div
                     className={`p-3 rounded-2xl text-xs font-medium flex items-center justify-between border ${banner.type === 'success'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60'
-                        : 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800/60'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60'
+                            : 'bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800/60'
                         }`}
                 >
                     <span>{banner.text}</span>
@@ -654,8 +658,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                         aria-checked={notificationsEnabled}
                         onClick={handleNotificationsToggle}
                         className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${notificationsEnabled
-                            ? 'bg-indigo-600 dark:bg-lime-400'
-                            : 'bg-gray-200 dark:bg-white/15'
+                                ? 'bg-indigo-600 dark:bg-lime-400'
+                                : 'bg-gray-200 dark:bg-white/15'
                             }`}
                     >
                         <span
@@ -680,7 +684,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                             </span>
                             <div>
                                 <p className="text-sm font-medium text-gray-900 dark:text-white">
-                                    Schedule & lifecycle defaults
+                                    Schedule &amp; lifecycle defaults
                                 </p>
                                 <p className="text-[11px] text-gray-500 dark:text-slate-400">
                                     {localPrefs.defaultDuration}m default • {localPrefs.weekStart} start • 6h lock active
@@ -805,8 +809,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                                         type="button"
                                         onClick={() => handleThemeSelect(mode)}
                                         className={`px-2 py-0.5 rounded-md text-[10px] font-semibold capitalize transition-colors ${settings.theme === mode
-                                            ? 'bg-indigo-600 dark:bg-lime-400 text-white dark:text-gray-950'
-                                            : 'text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-white/8'
+                                                ? 'bg-indigo-600 dark:bg-lime-400 text-white dark:text-gray-950'
+                                                : 'text-gray-500 dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-white/8'
                                             }`}
                                     >
                                         {mode}
@@ -822,8 +826,8 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                         aria-checked={isDarkVisual}
                         onClick={handleDarkSwitchToggle}
                         className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${isDarkVisual
-                            ? 'bg-indigo-600 dark:bg-lime-400'
-                            : 'bg-gray-200 dark:bg-white/15'
+                                ? 'bg-indigo-600 dark:bg-lime-400'
+                                : 'bg-gray-200 dark:bg-white/15'
                             }`}
                     >
                         <span
@@ -848,7 +852,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                             </span>
                             <div>
                                 <p className="text-sm font-medium text-gray-900 dark:text-white">
-                                    Language & region
+                                    Language &amp; region
                                 </p>
                                 <p className="text-[11px] text-gray-500 dark:text-slate-400">
                                     {localPrefs.language === 'sw' ? 'Kiswahili' : 'English'} •{' '}
@@ -955,7 +959,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                             </span>
                             <div>
                                 <p className="text-sm font-medium text-gray-900 dark:text-white">
-                                    Data & backup
+                                    Data &amp; backup
                                 </p>
                                 <p className="text-[11px] text-gray-500 dark:text-slate-400">
                                     Export preferences JSON or reset local defaults
@@ -994,7 +998,88 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 </div>
             </div>
 
-            {/* GROUP 4: HIGH-CONTRAST LOG OUT PILL */}
+            {/* GROUP 4: HELP & LEGAL (FAQ, TERMS OF SERVICE, USER POLICY) */}
+            <div className="rounded-3xl bg-white dark:bg-[#1e1f26] border border-gray-200/80 dark:border-white/10 shadow-xs divide-y divide-gray-100 dark:divide-white/8 overflow-hidden transition-colors">
+                {/* FAQ Row */}
+                <button
+                    type="button"
+                    onClick={() => setLegalModalTopic('faq')}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50/70 dark:hover:bg-white/3 transition-colors"
+                >
+                    <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-xl bg-gray-100 dark:bg-white/6 text-gray-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                        </span>
+                        <span className="text-sm font-medium text-gray-900 dark:text-white">
+                            FAQ
+                        </span>
+                    </div>
+                    <svg
+                        className="w-4 h-4 text-gray-400 dark:text-slate-400 shrink-0"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                    >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                </button>
+
+                {/* Terms of service Row */}
+                <button
+                    type="button"
+                    onClick={() => setLegalModalTopic('terms')}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50/70 dark:hover:bg-white/3 transition-colors"
+                >
+                    <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-xl bg-gray-100 dark:bg-white/6 text-gray-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                        </span>
+                        <span className="text-sm font-medium text-gray-900 dark:text-white">
+                            Terms of service
+                        </span>
+                    </div>
+                    <svg
+                        className="w-4 h-4 text-gray-400 dark:text-slate-400 shrink-0"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                    >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                </button>
+
+                {/* User policy Row */}
+                <button
+                    type="button"
+                    onClick={() => setLegalModalTopic('privacy')}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-gray-50/70 dark:hover:bg-white/3 transition-colors"
+                >
+                    <div className="flex items-center gap-3">
+                        <span className="w-8 h-8 rounded-xl bg-gray-100 dark:bg-white/6 text-gray-700 dark:text-slate-200 flex items-center justify-center shrink-0">
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                            </svg>
+                        </span>
+                        <span className="text-sm font-medium text-gray-900 dark:text-white">
+                            User policy
+                        </span>
+                    </div>
+                    <svg
+                        className="w-4 h-4 text-gray-400 dark:text-slate-400 shrink-0"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                    >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+                    </svg>
+                </button>
+            </div>
+
+            {/* GROUP 5: HIGH-CONTRAST LOG OUT PILL */}
             {onLogout && (
                 <div className="pt-2">
                     <button
@@ -1010,7 +1095,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 </div>
             )}
 
-            {/* GROUP 5: DANGER ZONE / EXTERNAL ACCOUNT DELETION LINK */}
+            {/* GROUP 6: DANGER ZONE / EXTERNAL ACCOUNT DELETION LINK */}
             <div className="pt-4 mt-2 border-t border-gray-200/70 dark:border-white/10 space-y-2">
                 <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">
                     Danger Zone
@@ -1037,6 +1122,12 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                     </a>
                 </div>
             </div>
+
+            <LegalContentModal
+                topic={legalModalTopic}
+                onClose={() => setLegalModalTopic(null)}
+                onSelectTopic={(t) => setLegalModalTopic(t)}
+            />
         </div>
     );
 };

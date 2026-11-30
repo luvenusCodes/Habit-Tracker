@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { GoogleLogin, type CredentialResponse } from '@react-oauth/google';
 import { registerUser, sendVerificationOtp, loginWithGoogle } from '../services/api';
 import { evaluatePassword, getPasswordErrorMessage } from '../utils/passwordValidation';
+import { LegalContentModal, type LegalTopic } from './LegalContentModal';
 
 interface RegisterProps {
     onRegisterSuccess: (registeredEmail: string) => void;
@@ -18,6 +19,8 @@ export const Register = ({
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
+    const [acceptedTerms, setAcceptedTerms] = useState(false);
+    const [legalModalTopic, setLegalModalTopic] = useState<LegalTopic | null>(null);
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -30,6 +33,11 @@ export const Register = ({
         e.preventDefault();
         setError(null);
         setSuccessMsg(null);
+
+        if (!acceptedTerms) {
+            setError('You must accept the Terms of Service and User Policy to create an account.');
+            return;
+        }
 
         const passwordErr = getPasswordErrorMessage(password);
         if (passwordErr) {
@@ -45,7 +53,12 @@ export const Register = ({
         setLoading(true);
         try {
             const cleanEmail = email.trim();
-            await registerUser({ username: username.trim(), email: cleanEmail, password });
+            await registerUser({
+                username: username.trim(),
+                email: cleanEmail,
+                password,
+                accepted_terms: true,
+            });
             await sendVerificationOtp({ email: cleanEmail }).catch(() => {
                 // VerifyEmail screen allows resending if background dispatch is delayed
             });
@@ -61,6 +74,10 @@ export const Register = ({
     };
 
     const handleGoogleSuccess = async (credentialResponse: CredentialResponse) => {
+        if (!acceptedTerms) {
+            setError('Please tick the Terms of Service and User Policy checkbox before continuing.');
+            return;
+        }
         if (!credentialResponse.credential) {
             setError('Google sign-up did not return a valid credential.');
             return;
@@ -251,10 +268,53 @@ export const Register = ({
                     )}
                 </div>
 
+                {/* Mandatory Terms & User Policy Acceptance Checkbox */}
+                <div className="pt-1">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                            type="checkbox"
+                            checked={acceptedTerms}
+                            onChange={(e) => {
+                                setAcceptedTerms(e.target.checked);
+                                if (e.target.checked && error?.includes('Terms of Service')) {
+                                    setError(null);
+                                }
+                            }}
+                            required
+                            className="mt-0.5 h-4 w-4 rounded border-gray-300 dark:border-white/20 text-indigo-600 dark:text-amber-400 focus:ring-indigo-500 dark:focus:ring-amber-400 cursor-pointer shrink-0"
+                        />
+                        <span className="text-xs text-gray-600 dark:text-slate-300 leading-relaxed">
+                            I have read and agree to the{' '}
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    setLegalModalTopic('terms');
+                                }}
+                                className="font-semibold text-indigo-600 dark:text-amber-400 hover:underline"
+                            >
+                                Terms of Service
+                            </button>{' '}
+                            and{' '}
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    setLegalModalTopic('privacy');
+                                }}
+                                className="font-semibold text-indigo-600 dark:text-amber-400 hover:underline"
+                            >
+                                User Policy
+                            </button>
+                            .
+                        </span>
+                    </label>
+                </div>
+
                 <button
                     type="submit"
-                    disabled={loading || !passwordRules.isValid || !passwordsMatch}
-                    className="w-full py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-gray-950 font-bold text-sm transition-colors shadow-sm disabled:opacity-50 mt-1"
+                    disabled={loading || !passwordRules.isValid || !passwordsMatch || !acceptedTerms}
+                    className="w-full py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-gray-950 font-bold text-sm transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed mt-1"
                 >
                     {loading ? 'Creating Account...' : 'Create Account'}
                 </button>
@@ -272,6 +332,12 @@ export const Register = ({
                     </button>
                 </p>
             </div>
+
+            <LegalContentModal
+                topic={legalModalTopic}
+                onClose={() => setLegalModalTopic(null)}
+                onSelectTopic={(t) => setLegalModalTopic(t)}
+            />
         </div>
     );
 };

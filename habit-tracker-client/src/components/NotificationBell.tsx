@@ -8,6 +8,12 @@ import {
     markNotificationsAsRead,
     type AppNotification,
 } from '../services/notificationsService';
+import {
+    fetchReleaseAnnouncements,
+    markAllReleaseAnnouncementsRead,
+    markReleaseAnnouncementRead,
+    type AppReleaseAnnouncement,
+} from '../services/api';
 import type { NavTab } from './AppLayout';
 
 interface NotificationBellProps {
@@ -25,6 +31,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     align = 'right',
 }) => {
     const [notifications, setNotifications] = useState<AppNotification[]>([]);
+    const [releases, setReleases] = useState<AppReleaseAnnouncement[]>([]);
     const [isOpen, setIsOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const [isMobile, setIsMobile] = useState<boolean>(() =>
@@ -34,11 +41,15 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     const triggerRef = useRef<HTMLButtonElement | null>(null);
     const panelRef = useRef<HTMLDivElement | null>(null);
 
-    const loadNotifications = async () => {
+    const loadAllFeed = async () => {
         try {
             setLoading(true);
-            const data = await fetchNotifications();
-            setNotifications(data.notifications || []);
+            const [notifData, releaseData] = await Promise.all([
+                fetchNotifications().catch(() => ({ notifications: [] })),
+                fetchReleaseAnnouncements().catch(() => ({ unread_count: 0, announcements: [] })),
+            ]);
+            setNotifications(notifData.notifications || []);
+            setReleases(releaseData.announcements || []);
         } finally {
             setLoading(false);
         }
@@ -73,11 +84,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     }, [isOpen, updateDesktopCoords]);
 
     useEffect(() => {
-        loadNotifications();
-        const interval = setInterval(loadNotifications, 3 * 60 * 1000);
+        loadAllFeed();
+        const interval = setInterval(loadAllFeed, 3 * 60 * 1000);
         const onFocus = () => {
             if (document.visibilityState === 'visible') {
-                loadNotifications();
+                loadAllFeed();
             }
         };
         document.addEventListener('visibilitychange', onFocus);
@@ -119,10 +130,17 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         }
     }, [isOpen, isMobile]);
 
-    const unreadCount = useMemo(
+    const unreadNotificationsCount = useMemo(
         () => notifications.filter((n) => !n.is_read).length,
         [notifications]
     );
+
+    const unreadReleasesCount = useMemo(
+        () => releases.filter((r) => !r.is_read).length,
+        [releases]
+    );
+
+    const totalUnreadCount = unreadNotificationsCount + unreadReleasesCount;
 
     const groupedNotifications = useMemo(() => {
         const now = new Date();
@@ -165,6 +183,13 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         onNavigate(item.target_tab || 'dashboard');
     };
 
+    const handleAcknowledgeRelease = async (releaseId: number) => {
+        setReleases((prev) =>
+            prev.map((r) => (r.release_id === releaseId ? { ...r, is_read: true } : r))
+        );
+        await markReleaseAnnouncementRead(releaseId);
+    };
+
     const handleDismiss = async (e: React.MouseEvent, notificationId: number) => {
         e.stopPropagation();
         setNotifications((prev) => prev.filter((n) => n.notification_id !== notificationId));
@@ -173,7 +198,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
 
     const handleMarkAllRead = async () => {
         setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-        await markAllNotificationsAsRead();
+        setReleases((prev) => prev.map((r) => ({ ...r, is_read: true })));
+        await Promise.all([
+            unreadNotificationsCount > 0 ? markAllNotificationsAsRead() : Promise.resolve(),
+            unreadReleasesCount > 0 ? markAllReleaseAnnouncementsRead() : Promise.resolve(),
+        ]);
     };
 
     const handleClearAll = async () => {
@@ -219,6 +248,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         }
     };
 
+    const hasAnyContent = notifications.length > 0 || releases.length > 0;
+
     const panelContent = (
         <div
             ref={panelRef}
@@ -261,16 +292,16 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                         <h3 className="text-lg md:text-base font-bold tracking-tight text-gray-900 dark:text-white">
                             Notifications
                         </h3>
-                        {unreadCount > 0 && (
+                        {totalUnreadCount > 0 && (
                             <span className="min-w-5.5 h-5 px-2 rounded-full bg-indigo-600 dark:bg-emerald-500 text-white dark:text-gray-950 text-[11px] font-bold flex items-center justify-center">
-                                {unreadCount}
+                                {totalUnreadCount}
                             </span>
                         )}
                     </div>
 
-                    {notifications.length > 0 && (
+                    {hasAnyContent && (
                         <div className="flex items-center gap-3">
-                            {unreadCount > 0 && (
+                            {totalUnreadCount > 0 && (
                                 <button
                                     type="button"
                                     onClick={handleMarkAllRead}
@@ -279,13 +310,15 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                                     Mark all read
                                 </button>
                             )}
-                            <button
-                                type="button"
-                                onClick={handleClearAll}
-                                className="text-xs font-medium text-gray-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
-                            >
-                                Clear all
-                            </button>
+                            {notifications.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleClearAll}
+                                    className="text-xs font-medium text-gray-500 dark:text-slate-400 hover:text-rose-500 transition-colors"
+                                >
+                                    Clear all
+                                </button>
+                            )}
                         </div>
                     )}
                 </div>
@@ -293,11 +326,11 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
 
             {/* Body */}
             <div className="flex-1 overflow-y-auto flex flex-col">
-                {loading && notifications.length === 0 ? (
+                {loading && !hasAnyContent ? (
                     <div className="flex-1 flex items-center justify-center py-16 text-center text-xs text-gray-500 dark:text-slate-400">
                         Loading notifications...
                     </div>
-                ) : notifications.length === 0 ? (
+                ) : !hasAnyContent ? (
                     /* Zen Empty State */
                     <div className="flex-1 min-h-85 px-8 py-12 flex flex-col items-center justify-center text-center bg-white dark:bg-[#13151b] md:dark:bg-[#191b22]">
                         <svg
@@ -344,8 +377,82 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                         </p>
                     </div>
                 ) : (
-                    /* Chronological Grouped Feed */
-                    <div className="p-3 md:p-2 space-y-3">
+                    <div className="p-3 md:p-2.5 space-y-4">
+                        {/* WHAT'S NEW / FEATURE RELEASE ANNOUNCEMENTS */}
+                        {releases.length > 0 && (
+                            <div className="space-y-2">
+                                <div className="px-2 pt-0.5 flex items-center justify-between">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-emerald-400">
+                                        What&apos;s New
+                                    </span>
+                                    {unreadReleasesCount > 0 && (
+                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 dark:bg-emerald-400/15 text-indigo-700 dark:text-emerald-300">
+                                            {unreadReleasesCount} New
+                                        </span>
+                                    )}
+                                </div>
+
+                                {releases.map((rel) => (
+                                    <div
+                                        key={rel.release_id}
+                                        className={`p-3.5 rounded-2xl border space-y-2 transition-all ${!rel.is_read
+                                            ? 'bg-linear-to-br from-indigo-500/12 via-purple-500/8 to-blue-500/10 dark:from-emerald-500/12 dark:via-teal-500/8 dark:to-indigo-500/10 border-indigo-300/70 dark:border-emerald-400/30 shadow-xs'
+                                            : 'bg-gray-50/70 dark:bg-white/3 border-gray-200/70 dark:border-white/8 opacity-85'
+                                            }`}
+                                    >
+                                        <div className="flex items-center justify-between gap-2">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-indigo-600 dark:bg-emerald-500 text-white dark:text-gray-950">
+                                                    {rel.version_code}
+                                                </span>
+                                                {!rel.is_read && (
+                                                    <span className="text-[10px] font-bold text-indigo-600 dark:text-emerald-300">
+                                                        • Unread
+                                                    </span>
+                                                )}
+                                            </div>
+                                            {!rel.is_read && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleAcknowledgeRelease(rel.release_id)}
+                                                    className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white dark:bg-white/10 text-indigo-700 dark:text-emerald-300 border border-indigo-200 dark:border-white/15 hover:bg-indigo-50 dark:hover:bg-white/15 transition-colors"
+                                                >
+                                                    Got it ✓
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        <div>
+                                            <p className="text-xs sm:text-sm font-extrabold text-gray-900 dark:text-white leading-snug">
+                                                {rel.title}
+                                            </p>
+                                            <p className="text-xs text-gray-600 dark:text-slate-300 mt-1 leading-relaxed">
+                                                {rel.summary}
+                                            </p>
+                                        </div>
+
+                                        {Array.isArray(rel.feature_highlights) &&
+                                            rel.feature_highlights.length > 0 && (
+                                                <ul className="space-y-1 pt-0.5">
+                                                    {rel.feature_highlights.map((feat, i) => (
+                                                        <li
+                                                            key={i}
+                                                            className="flex items-start gap-1.5 text-[11px] text-gray-700 dark:text-slate-300"
+                                                        >
+                                                            <span className="text-indigo-600 dark:text-emerald-400 font-bold mt-0.5">
+                                                                ✓
+                                                            </span>
+                                                            <span>{feat}</span>
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {/* CHRONOLOGICAL HABIT NOTIFICATIONS */}
                         {groupedNotifications.map((group) => (
                             <div key={group.label} className="space-y-1.5">
                                 <p className="px-2.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-slate-500">
@@ -431,7 +538,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                         updateDesktopCoords();
                     }
                     setIsOpen(next);
-                    if (next) loadNotifications();
+                    if (next) loadAllFeed();
                 }}
                 aria-label="Notifications"
                 title="Notifications"
@@ -445,9 +552,9 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                     <path d="M12 2a1.5 1.5 0 011.5 1.5v.68C16.37 4.86 18 7.43 18 10.5v5.1l1.65 1.65a.85.85 0 01-.6 1.45H4.95a.85.85 0 01-.6-1.45L6 15.6v-5.1c0-3.07 1.63-5.64 4.5-6.32V3.5A1.5 1.5 0 0112 2zm-2.4 18h4.8a2.4 2.4 0 01-4.8 0z" />
                 </svg>
 
-                {unreadCount > 0 && (
+                {totalUnreadCount > 0 && (
                     <span className="absolute -top-1 -right-1 min-w-4.75 h-4.75 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white dark:ring-[#13151b] shadow-xs">
-                        {unreadCount > 9 ? '9+' : unreadCount}
+                        {totalUnreadCount > 9 ? '9+' : totalUnreadCount}
                     </span>
                 )}
             </button>

@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import time
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Literal, Optional
 
@@ -17,7 +18,17 @@ from storage.occurrences_storage import fetch_habit_analytics
 load_dotenv(override=False)
 logger = logging.getLogger(__name__)
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+GEMINI_FALLBACK_MODELS: List[str] = list(
+    dict.fromkeys(
+        [
+            GEMINI_MODEL,
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+        ]
+    )
+)
+TRANSIENT_HTTP_CODES = {429, 500, 502, 503, 504}
 
 DayOfWeekLiteral = Literal[
     "Monday",
@@ -172,7 +183,7 @@ class ScheduleNudgeResponse(BaseModel):
 
 
 # ==========================================
-# Gemini Client & Helpers
+# Gemini Client & Resilient Retry Helper
 # ==========================================
 def _get_gemini_client() -> genai.Client:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -182,6 +193,74 @@ def _get_gemini_client() -> genai.Client:
             status_code=503,
         )
     return genai.Client(api_key=api_key)
+
+
+def _generate_with_retry_and_fallback(
+    client: genai.Client,
+    *,
+    contents: str,
+    config: types.GenerateContentConfig,
+    operation_label: str,
+    attempts_per_model: int = 2,
+):
+    """
+    Calls Gemini with automatic retry + exponential backoff on transient 429/5xx
+    overload errors, and automatically falls back across GEMINI_FALLBACK_MODELS.
+    """
+    last_api_error: Optional[APIError] = None
+
+    for model_idx, model_name in enumerate(GEMINI_FALLBACK_MODELS):
+        for attempt in range(1, attempts_per_model + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+                if model_idx > 0 or attempt > 1:
+                    logger.info(
+                        "Gemini %s succeeded on model=%s (attempt %d/%d)",
+                        operation_label,
+                        model_name,
+                        attempt,
+                        attempts_per_model,
+                    )
+                return response
+            except APIError as exc:
+                last_api_error = exc
+                status_code = getattr(exc, "code", None)
+                is_transient = status_code in TRANSIENT_HTTP_CODES
+                is_not_found = status_code == 404
+
+                if is_transient and attempt < attempts_per_model:
+                    backoff_seconds = 1.2 * attempt
+                    logger.warning(
+                        "Transient Gemini %s error (code=%s) on model=%s attempt %d/%d; retrying in %.1fs",
+                        operation_label,
+                        status_code,
+                        model_name,
+                        attempt,
+                        attempts_per_model,
+                        backoff_seconds,
+                    )
+                    time.sleep(backoff_seconds)
+                    continue
+
+                if is_transient or is_not_found:
+                    logger.warning(
+                        "Switching fallback model after Gemini %s error (code=%s) on model=%s",
+                        operation_label,
+                        status_code,
+                        model_name,
+                    )
+                    break
+
+                # Non-retryable client error (e.g., 400/401/403)
+                raise
+
+    if last_api_error is not None:
+        raise last_api_error
+    raise RuntimeError(f"Gemini {operation_label} failed with no response.")
 
 
 def _format_weekday(iso_date_str: str) -> str:
@@ -321,8 +400,8 @@ def generate_coach_insights(user_id: int, days: int = 30) -> CoachInsightsRespon
     )
 
     try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
+        response = _generate_with_retry_and_fallback(
+            client,
             contents=user_prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
@@ -330,9 +409,15 @@ def generate_coach_insights(user_id: int, days: int = 30) -> CoachInsightsRespon
                 response_schema=CoachInsightsResponse,
                 temperature=0.4,
             ),
+            operation_label="coach_insights",
         )
     except APIError as exc:
         logger.error("Gemini API error during coach insights generation: %s", exc)
+        if getattr(exc, "code", None) in (429, 503, 504):
+            raise AIServiceError(
+                "Google AI is experiencing high traffic right now. Please try again in a few seconds.",
+                status_code=503,
+            ) from exc
         raise AIServiceError(
             "The AI coach is temporarily unavailable. Please try again in a moment.",
             status_code=502,
@@ -386,8 +471,8 @@ def parse_habit_from_text(user_id: int, prompt_text: str) -> ParsedHabitResponse
     )
 
     try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
+        response = _generate_with_retry_and_fallback(
+            client,
             contents=user_prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
@@ -395,9 +480,15 @@ def parse_habit_from_text(user_id: int, prompt_text: str) -> ParsedHabitResponse
                 response_schema=ParsedHabitResponse,
                 temperature=0.2,
             ),
+            operation_label="habit_parser",
         )
     except APIError as exc:
         logger.error("Gemini API error during habit parsing: %s", exc)
+        if getattr(exc, "code", None) in (429, 503, 504):
+            raise AIServiceError(
+                "Google AI is experiencing high traffic right now. Please try again in a few seconds.",
+                status_code=503,
+            ) from exc
         raise AIServiceError(
             "AI habit parser is temporarily unavailable. Please try again in a moment.",
             status_code=502,
@@ -587,8 +678,8 @@ def generate_schedule_nudge(user_id: int) -> ScheduleNudgeResponse:
     user_prompt = f"Habit friction & schedule context:\n{json.dumps(friction_data, default=str)}"
 
     try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
+        response = _generate_with_retry_and_fallback(
+            client,
             contents=user_prompt,
             config=types.GenerateContentConfig(
                 system_instruction=system_prompt,
@@ -596,6 +687,7 @@ def generate_schedule_nudge(user_id: int) -> ScheduleNudgeResponse:
                 response_schema=_NudgeProposalLLM,
                 temperature=0.3,
             ),
+            operation_label="schedule_nudge",
         )
     except APIError as exc:
         logger.warning("Gemini API unavailable for schedule nudge: %s", exc)

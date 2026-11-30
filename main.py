@@ -79,20 +79,25 @@ def _cors_headers_for_request(request: Request) -> dict:
 
 @app.exception_handler(StarletteHTTPException)
 async def sanitized_http_exception_handler(request: Request, exc: StarletteHTTPException):
-    detail = str(exc.detail)
+    raw_detail = exc.detail
     status_code = exc.status_code
 
-    if SENSITIVE_DB_PATTERNS.search(detail):
-        logger.error("Sanitized leaked DB error on %s %s: %s", request.method, request.url.path, detail)
-        if "1062" in detail or "duplicate entry" in detail.lower():
-            status_code = 400
-            detail = "This record already exists."
-        elif "1451" in detail or "foreign key" in detail.lower():
-            status_code = 400
-            detail = "Cannot complete this action because related records exist."
-        else:
-            status_code = 500
-            detail = "An unexpected server error occurred. Please try again."
+    if isinstance(raw_detail, str):
+        detail = raw_detail
+        if SENSITIVE_DB_PATTERNS.search(detail):
+            logger.error("Sanitized leaked DB error on %s %s: %s", request.method, request.url.path, detail)
+            if "1062" in detail or "duplicate entry" in detail.lower():
+                status_code = 400
+                detail = "This record already exists."
+            elif "1451" in detail or "foreign key" in detail.lower():
+                status_code = 400
+                detail = "Cannot complete this action because related records exist."
+            else:
+                status_code = 500
+                detail = "An unexpected server error occurred. Please try again."
+    else:
+        # Preserve structured JSON payloads (e.g., SCHEDULE_COLLISION dict, 422 validation list)
+        detail = raw_detail
 
     return JSONResponse(
         status_code=status_code,

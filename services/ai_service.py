@@ -18,13 +18,13 @@ from storage.occurrences_storage import fetch_habit_analytics
 load_dotenv(override=False)
 logger = logging.getLogger(__name__)
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash").strip() or "gemini-3.5-flash"
 GEMINI_FALLBACK_MODELS: List[str] = list(
     dict.fromkeys(
         [
             GEMINI_MODEL,
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
         ]
     )
 )

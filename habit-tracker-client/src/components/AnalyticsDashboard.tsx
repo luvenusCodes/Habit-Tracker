@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import type { HabitAnalyticsResponse } from '../types';
-import { getHabitAnalytics } from '../services/api';
+import type { HabitAnalyticsResponse, AICoachInsightsResponse } from '../types';
+import { getHabitAnalytics, getAiCoachInsights } from '../services/api';
 
 const SHORT_WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
@@ -60,6 +60,15 @@ export const AnalyticsDashboard = () => {
     const [missedSkippedFilter, setMissedSkippedFilter] = useState<MissedSkippedFilter>('ALL');
     const missedSkippedSectionRef = useRef<HTMLDivElement | null>(null);
 
+    // AI Performance Coach State (cached per timeframe window)
+    const [coachInsightsByDays, setCoachInsightsByDays] = useState<
+        Record<number, AICoachInsightsResponse>
+    >({});
+    const [coachLoading, setCoachLoading] = useState<boolean>(false);
+    const [coachError, setCoachError] = useState<string | null>(null);
+
+    const activeCoachInsights = coachInsightsByDays[days] || null;
+
     const loadAnalytics = useCallback(async () => {
         try {
             setLoading(true);
@@ -81,6 +90,26 @@ export const AnalyticsDashboard = () => {
     useEffect(() => {
         loadAnalytics();
     }, [loadAnalytics]);
+
+    useEffect(() => {
+        setCoachError(null);
+    }, [days]);
+
+    const handleAnalyzeHabits = async () => {
+        try {
+            setCoachLoading(true);
+            setCoachError(null);
+            const insights = await getAiCoachInsights(days);
+            setCoachInsightsByDays((prev) => ({
+                ...prev,
+                [days]: insights,
+            }));
+        } catch (err) {
+            setCoachError((err as Error).message);
+        } finally {
+            setCoachLoading(false);
+        }
+    };
 
     // Last 9 days for the horizontal day strip
     const stripDays = useMemo(() => {
@@ -430,6 +459,138 @@ export const AnalyticsDashboard = () => {
                     </>
                 ) : null}
             </div>
+
+            {/* AI PERFORMANCE COACH CARD */}
+            {analytics && (
+                <div className="rounded-3xl bg-white dark:bg-[#16171d] border border-indigo-200/80 dark:border-indigo-400/20 p-5 shadow-sm transition-colors">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-2xl bg-indigo-600/12 dark:bg-indigo-400/15 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        strokeWidth={2}
+                                        d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
+                                    />
+                                </svg>
+                            </div>
+                            <div>
+                                <div className="flex items-center gap-2">
+                                    <h3 className="text-base sm:text-lg font-bold text-gray-900 dark:text-white tracking-tight">
+                                        AI Performance Coach
+                                    </h3>
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/12 text-indigo-600 dark:text-indigo-300">
+                                        {days}D Window
+                                    </span>
+                                </div>
+                                <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                                    Personalized bottleneck diagnosis &amp; schedule tips grounded in your real streak data
+                                </p>
+                            </div>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={handleAnalyzeHabits}
+                            disabled={coachLoading}
+                            className="px-4 py-2 rounded-full text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white shadow-xs transition-all self-start sm:self-auto shrink-0 cursor-pointer"
+                        >
+                            {coachLoading
+                                ? 'Analyzing Habits...'
+                                : activeCoachInsights
+                                    ? 'Refresh Insights'
+                                    : 'Analyze My Habits'}
+                        </button>
+                    </div>
+
+                    {coachError && (
+                        <div className="mt-4 p-3.5 text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 rounded-2xl">
+                            {coachError}
+                        </div>
+                    )}
+
+                    {coachLoading && !activeCoachInsights && (
+                        <div className="mt-4 p-5 rounded-2xl bg-gray-50/90 dark:bg-[#1e2028] border border-gray-200/70 dark:border-white/[0.07] text-xs text-gray-500 dark:text-slate-400 flex items-center gap-3">
+                            <span className="w-4 h-4 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin shrink-0" />
+                            <span>
+                                Reviewing your {days}-day streaks, auto-skipped occurrences, and active goals...
+                            </span>
+                        </div>
+                    )}
+
+                    {activeCoachInsights && (
+                        <div className="mt-4 space-y-4">
+                            {/* Executive Headline */}
+                            <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/70 dark:border-indigo-400/20">
+                                <p className="text-sm font-semibold text-gray-900 dark:text-white leading-relaxed">
+                                    {activeCoachInsights.headline}
+                                </p>
+                            </div>
+
+                            {/* Biggest Win & Primary Bottleneck */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-500/[0.07] border border-emerald-200/70 dark:border-emerald-400/20">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                        Biggest Win
+                                    </p>
+                                    <p className="text-xs sm:text-sm text-gray-800 dark:text-slate-200 mt-1.5 leading-relaxed">
+                                        {activeCoachInsights.biggest_win}
+                                    </p>
+                                </div>
+
+                                <div className="p-4 rounded-2xl bg-amber-50/60 dark:bg-amber-500/[0.07] border border-amber-200/70 dark:border-amber-400/20">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                                        Primary Bottleneck
+                                    </p>
+                                    <p className="text-xs sm:text-sm text-gray-800 dark:text-slate-200 mt-1.5 leading-relaxed">
+                                        {activeCoachInsights.primary_bottleneck}
+                                    </p>
+                                </div>
+                            </div>
+
+                            {/* Targeted Habit Recommendations */}
+                            {activeCoachInsights.recommendations.length > 0 && (
+                                <div className="space-y-2.5">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-slate-400">
+                                        Targeted Adjustments
+                                    </p>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                        {activeCoachInsights.recommendations.map((rec, index) => (
+                                            <div
+                                                key={`${rec.habit_name}-${index}`}
+                                                className="p-3.5 rounded-2xl bg-gray-50/90 dark:bg-[#1e2028] border border-gray-200/70 dark:border-white/[0.07] flex flex-col justify-between gap-2"
+                                            >
+                                                <div>
+                                                    <p className="text-xs font-bold text-indigo-600 dark:text-indigo-300">
+                                                        {rec.habit_name}
+                                                    </p>
+                                                    <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1 font-medium">
+                                                        {rec.issue_detected}
+                                                    </p>
+                                                </div>
+                                                <p className="text-xs text-gray-700 dark:text-slate-300 leading-relaxed pt-2 border-t border-gray-200/60 dark:border-white/6">
+                                                    {rec.actionable_tip}
+                                                </p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Focus for Tomorrow */}
+                            <div className="p-3.5 rounded-2xl bg-gray-50/90 dark:bg-[#1e2028] border border-gray-200/70 dark:border-white/[0.07] flex items-start gap-2.5">
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0 mt-0.5">
+                                    Tomorrow
+                                </span>
+                                <p className="text-xs sm:text-sm font-medium text-gray-800 dark:text-slate-200">
+                                    {activeCoachInsights.focus_for_tomorrow}
+                                </p>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* EXPANDABLE MISSED & SKIPPED OCCURRENCES INSPECTOR */}
             {analytics && showMissedSkipped && (

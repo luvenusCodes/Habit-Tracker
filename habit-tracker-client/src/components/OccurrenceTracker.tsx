@@ -3,6 +3,7 @@ import type {
     Occurrence,
     OccurrenceHistoryItem,
     UnattendedOverdueItem,
+    AIScheduleNudgeResponse,
 } from '../types';
 import {
     getOccurrencesByDate,
@@ -11,6 +12,9 @@ import {
     getScoreSummary,
     carryForwardOccurrence,
     getOccurrenceHistory,
+    getAiScheduleNudge,
+    updateHabitScheduleTiming,
+    ScheduleCollisionError,
     type CarryForwardPayload,
 } from '../services/api';
 
@@ -122,6 +126,10 @@ export const OccurrenceTracker = ({ onNavigateToHabits }: OccurrenceTrackerProps
     const [unattendedBusyId, setUnattendedBusyId] = useState<number | null>(null);
     const [dismissingAllUnattended, setDismissingAllUnattended] = useState<boolean>(false);
 
+    // Stage 3: Proactive AI Smart Friction Nudge
+    const [scheduleNudge, setScheduleNudge] = useState<AIScheduleNudgeResponse | null>(null);
+    const [applyingNudge, setApplyingNudge] = useState<boolean>(false);
+
     // Hero Greeting, Live Clock & Rotating Short Inspirational Quote
     const [nowTime, setNowTime] = useState<Date>(() => new Date());
     const [quoteIndex, setQuoteIndex] = useState<number>(() =>
@@ -225,7 +233,6 @@ export const OccurrenceTracker = ({ onNavigateToHabits }: OccurrenceTrackerProps
     };
 
     const handleToggleTimer = () => {
-        // Request desktop notification permission subtly on first start
         if (
             !timerRunning &&
             typeof Notification !== 'undefined' &&
@@ -271,6 +278,53 @@ export const OccurrenceTracker = ({ onNavigateToHabits }: OccurrenceTrackerProps
         setInfoBanner(null);
         loadData();
     }, [loadData]);
+
+    // Fetch Stage 3 Smart Friction Nudge once on mount
+    useEffect(() => {
+        let cancelled = false;
+        getAiScheduleNudge()
+            .then((res) => {
+                if (!cancelled && res?.has_nudge) {
+                    setScheduleNudge(res);
+                }
+            })
+            .catch(() => { });
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    const handleApplyScheduleNudge = async (allowOverlap = false) => {
+        if (!scheduleNudge?.schedule_id || !scheduleNudge?.proposed_start_time) return;
+        try {
+            setApplyingNudge(true);
+            setError(null);
+            const res = await updateHabitScheduleTiming(scheduleNudge.schedule_id, {
+                start_time: `${scheduleNudge.proposed_start_time}:00`,
+                end_time: scheduleNudge.proposed_end_time
+                    ? `${scheduleNudge.proposed_end_time}:00`
+                    : null,
+                duration_minutes: scheduleNudge.proposed_end_time
+                    ? null
+                    : (scheduleNudge.proposed_duration_minutes ?? 30),
+                allow_overlap: allowOverlap,
+            });
+            setInfoBanner(
+                res?.message ||
+                `Updated "${scheduleNudge.habit_name}" on ${scheduleNudge.day_of_week} to ${scheduleNudge.proposed_start_time}.`
+            );
+            setScheduleNudge(null);
+            await loadData();
+        } catch (err) {
+            if (err instanceof ScheduleCollisionError) {
+                setError(`${err.message} Adjust it manually under My Habits → Weekly Schedule.`);
+            } else {
+                setError((err as Error).message);
+            }
+        } finally {
+            setApplyingNudge(false);
+        }
+    };
 
     const handleGenerate = async () => {
         try {
@@ -1179,6 +1233,68 @@ export const OccurrenceTracker = ({ onNavigateToHabits }: OccurrenceTrackerProps
                     >
                         Dismiss
                     </button>
+                </div>
+            )}
+
+            {/* STAGE 3: SMART FRICTION NUDGE & ONE-TAP SCHEDULE FIX */}
+            {scheduleNudge?.has_nudge && (
+                <div className="relative overflow-hidden rounded-3xl backdrop-blur-xl bg-linear-to-r from-indigo-500/12 via-purple-500/10 to-blue-500/12 dark:from-indigo-500/18 dark:via-purple-500/14 dark:to-blue-500/15 border border-indigo-300/70 dark:border-indigo-400/30 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-2xl bg-indigo-500/20 border border-indigo-400/35 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
+                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    strokeWidth={2}
+                                    d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
+                                />
+                            </svg>
+                        </div>
+                        <div className="space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-600 text-white">
+                                    Smart Coach Nudge
+                                </span>
+                                <h3 className="text-sm font-extrabold text-gray-900 dark:text-white">
+                                    {scheduleNudge.nudge_title}
+                                </h3>
+                            </div>
+                            <p className="text-xs text-gray-600 dark:text-slate-300 leading-relaxed">
+                                {scheduleNudge.reason_summary}{' '}
+                                <span className="font-semibold text-indigo-700 dark:text-indigo-300">
+                                    ({scheduleNudge.habit_name} • {scheduleNudge.day_of_week} →{' '}
+                                    {scheduleNudge.proposed_start_time}
+                                    {scheduleNudge.proposed_end_time
+                                        ? `–${scheduleNudge.proposed_end_time}`
+                                        : scheduleNudge.proposed_duration_minutes
+                                            ? ` (${scheduleNudge.proposed_duration_minutes}m)`
+                                            : ''}
+                                    )
+                                </span>
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                        <button
+                            type="button"
+                            disabled={applyingNudge}
+                            onClick={() => setScheduleNudge(null)}
+                            className="px-3 py-1.5 rounded-full text-xs font-semibold text-gray-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                        >
+                            Dismiss
+                        </button>
+                        <button
+                            type="button"
+                            disabled={applyingNudge}
+                            onClick={() => handleApplyScheduleNudge(false)}
+                            className="px-4 py-2 rounded-full text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                            {applyingNudge
+                                ? 'Applying...'
+                                : scheduleNudge.action_button_label || 'Apply Fix'}
+                        </button>
+                    </div>
                 </div>
             )}
 

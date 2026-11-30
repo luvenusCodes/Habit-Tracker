@@ -1,7 +1,9 @@
 import type { Habit, Occurrence, Category, User, AuthResponse, UnattendedOverdueItem } from '../types';
-import type { HabitAnalyticsResponse } from '../types';
+import type { HabitAnalyticsResponse, AICoachInsightsResponse } from '../types';
 import type { HabitSchedule, CreateSchedulePayload } from '../types';
 import type { OccurrenceHistoryItem } from '../types';
+import type { ParsedHabitResponse } from '../types';
+import type { AIScheduleNudgeResponse } from '../types';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
@@ -413,6 +415,75 @@ export const getHabitAnalytics = async (days: number = 30): Promise<HabitAnalyti
     if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
         throw new Error(errData.detail || 'Failed to fetch habit analytics');
+    }
+
+    return response.json();
+};
+
+export const getAiCoachInsights = async (days: number = 30): Promise<AICoachInsightsResponse> => {
+    const response = await authFetch(`${API_BASE_URL}/ai/coach-insights`, {
+        method: 'POST',
+        body: JSON.stringify({ days }),
+    });
+
+    if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Failed to generate AI coaching insights');
+    }
+
+    return response.json();
+};
+
+export const getAiScheduleNudge = async (): Promise<AIScheduleNudgeResponse> => {
+    const response = await authFetch(`${API_BASE_URL}/ai/schedule-nudge`);
+    if (!response.ok) {
+        return { has_nudge: false };
+    }
+    return response.json();
+};
+
+export const updateHabitScheduleTiming = async (
+    scheduleId: number,
+    payload: {
+        start_time: string;
+        end_time?: string | null;
+        duration_minutes?: number | null;
+        allow_overlap?: boolean;
+    }
+) => {
+    const response = await authFetch(`${API_BASE_URL}/schedules/${scheduleId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        if (response.status === 409 && errData?.detail?.code === 'SCHEDULE_COLLISION') {
+            throw new ScheduleCollisionError(
+                errData.detail.message || 'Schedule time overlaps with another active habit.',
+                errData.detail.day_of_week || '',
+                errData.detail.conflicts || []
+            );
+        }
+        throw new Error(
+            typeof errData.detail === 'string'
+                ? errData.detail
+                : 'Failed to update schedule timing'
+        );
+    }
+
+    return response.json();
+};
+
+export const parseHabitFromText = async (prompt: string): Promise<ParsedHabitResponse> => {
+    const response = await authFetch(`${API_BASE_URL}/ai/parse-habit`, {
+        method: 'POST',
+        body: JSON.stringify({ prompt }),
+    });
+
+    if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Failed to parse habit with AI');
     }
 
     return response.json();

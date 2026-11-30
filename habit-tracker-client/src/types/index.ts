@@ -136,6 +136,51 @@ export interface HabitAnalyticsResponse {
     missed_skipped_occurrences?: MissedSkippedOccurrenceItem[];
 }
 
+export interface AIHabitRecommendation {
+    habit_name: string;
+    issue_detected: string;
+    actionable_tip: string;
+}
+
+export interface AICoachInsightsResponse {
+    headline: string;
+    biggest_win: string;
+    primary_bottleneck: string;
+    recommendations: AIHabitRecommendation[];
+    focus_for_tomorrow: string;
+}
+
+export interface AIScheduleNudgeResponse {
+    has_nudge: boolean;
+    habit_id?: number | null;
+    habit_name?: string | null;
+    schedule_id?: number | null;
+    day_of_week?: DayOfWeek | null;
+    nudge_title?: string | null;
+    reason_summary?: string | null;
+    proposed_start_time?: string | null;
+    proposed_end_time?: string | null;
+    proposed_duration_minutes?: number | null;
+    action_button_label?: string | null;
+}
+
+export interface ParsedScheduleSlot {
+    day_of_week: DayOfWeek;
+    start_time: string;
+    end_time?: string | null;
+    duration_minutes?: number | null;
+    reminder_minutes_before?: number | null;
+}
+
+export interface ParsedHabitResponse {
+    habit_name: string;
+    description?: string | null;
+    priority: 'High' | 'Medium' | 'Low';
+    matched_category_id?: number | null;
+    suggested_category_name?: string | null;
+    schedules: ParsedScheduleSlot[];
+}
+
 export type DayOfWeek =
     | 'Monday'
     | 'Tuesday'

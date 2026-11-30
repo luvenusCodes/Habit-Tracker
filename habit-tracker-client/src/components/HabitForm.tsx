@@ -15,6 +15,13 @@ interface HabitFormProps {
     onCategoryCreated: () => Promise<void>;
 }
 
+interface PendingCollisionItem {
+    habitId: number;
+    habitName: string;
+    slot: ParsedScheduleSlot;
+    message: string;
+}
+
 const formatReminderTag = (minutes?: number | null): string | null => {
     if (minutes === null || minutes === undefined) return null;
     if (minutes === 0) return 'At start';
@@ -35,6 +42,14 @@ export const HabitForm = ({ categories, onHabitCreated, onCategoryCreated }: Hab
     const [draftSchedules, setDraftSchedules] = useState<ParsedScheduleSlot[]>([]);
     const [scheduleWarning, setScheduleWarning] = useState<string | null>(null);
 
+    // Interactive collision resolution queue
+    const [collisionQueue, setCollisionQueue] = useState<PendingCollisionItem[]>([]);
+    const [reschedulingIndex, setReschedulingIndex] = useState<number | null>(null);
+    const [editStartTime, setEditStartTime] = useState('08:00');
+    const [editEndTime, setEditEndTime] = useState('');
+    const [editDuration, setEditDuration] = useState<number>(30);
+    const [resolvingCollision, setResolvingCollision] = useState(false);
+
     // Inline quick category creation state
     const [isAddingCategory, setIsAddingCategory] = useState(false);
     const [newCategoryName, setNewCategoryName] = useState('');
@@ -48,6 +63,7 @@ export const HabitForm = ({ categories, onHabitCreated, onCategoryCreated }: Hab
         setAiParsing(true);
         setError(null);
         setScheduleWarning(null);
+        setCollisionQueue([]);
         setAiSuggestedCategory(null);
 
         try {
@@ -122,10 +138,13 @@ export const HabitForm = ({ categories, onHabitCreated, onCategoryCreated }: Hab
         setLoading(true);
         setError(null);
         setScheduleWarning(null);
+        setCollisionQueue([]);
+        setReschedulingIndex(null);
 
         try {
+            const trimmedName = habitName.trim();
             const payload: HabitCreatePayload = {
-                habit_name: habitName.trim(),
+                habit_name: trimmedName,
                 description: description.trim() || undefined,
                 priority,
                 category_id: categoryId ? Number(categoryId) : undefined,
@@ -134,7 +153,9 @@ export const HabitForm = ({ categories, onHabitCreated, onCategoryCreated }: Hab
             const createdHabit = await createHabit(payload);
             const createdHabitId = createdHabit?.habit_id;
 
-            const skippedSlots: string[] = [];
+            const collisions: PendingCollisionItem[] = [];
+            const otherErrors: string[] = [];
+
             if (createdHabitId && draftSchedules.length > 0) {
                 for (const slot of draftSchedules) {
                     try {
@@ -153,9 +174,14 @@ export const HabitForm = ({ categories, onHabitCreated, onCategoryCreated }: Hab
                         });
                     } catch (slotErr) {
                         if (slotErr instanceof ScheduleCollisionError) {
-                            skippedSlots.push(`${slot.day_of_week} (${slot.start_time} overlap)`);
+                            collisions.push({
+                                habitId: createdHabitId,
+                                habitName: trimmedName,
+                                slot,
+                                message: slotErr.message,
+                            });
                         } else {
-                            skippedSlots.push(`${slot.day_of_week} (${(slotErr as Error).message})`);
+                            otherErrors.push(`${slot.day_of_week}: ${(slotErr as Error).message}`);
                         }
                     }
                 }
@@ -168,17 +194,86 @@ export const HabitForm = ({ categories, onHabitCreated, onCategoryCreated }: Hab
             setAiSuggestedCategory(null);
             setDraftSchedules([]);
 
-            if (skippedSlots.length > 0) {
+            if (otherErrors.length > 0) {
                 setScheduleWarning(
-                    `Habit created, but ${skippedSlots.length} slot(s) were skipped due to conflicts: ${skippedSlots.join(', ')}. You can adjust them in Weekly Schedule.`
+                    `Habit created, but some slots could not be added: ${otherErrors.join('; ')}.`
                 );
             }
 
-            onHabitCreated();
+            if (collisions.length > 0) {
+                setCollisionQueue(collisions);
+            } else {
+                onHabitCreated();
+            }
         } catch (err) {
             setError((err as Error).message);
         } finally {
             setLoading(false);
+        }
+    };
+
+    const startRescheduleCollision = (idx: number) => {
+        const target = collisionQueue[idx];
+        if (!target) return;
+        setReschedulingIndex(idx);
+        setEditStartTime(target.slot.start_time);
+        setEditEndTime(target.slot.end_time || '');
+        setEditDuration(target.slot.duration_minutes ?? 30);
+    };
+
+    const handleResolveCollision = async (
+        idx: number,
+        allowOverlap: boolean,
+        overrideSlot?: ParsedScheduleSlot
+    ) => {
+        const item = collisionQueue[idx];
+        if (!item) return;
+        const slotToSave = overrideSlot ?? item.slot;
+
+        setResolvingCollision(true);
+        setError(null);
+        try {
+            await createHabitSchedule({
+                habit_id: item.habitId,
+                day_of_week: slotToSave.day_of_week,
+                start_time: `${slotToSave.start_time}:00`,
+                end_time: slotToSave.end_time ? `${slotToSave.end_time}:00` : null,
+                duration_minutes: slotToSave.end_time ? null : (slotToSave.duration_minutes ?? 30),
+                reminder_minutes_before:
+                    slotToSave.reminder_minutes_before === undefined
+                        ? 15
+                        : slotToSave.reminder_minutes_before,
+                status: 'Active',
+                allow_overlap: allowOverlap,
+            });
+
+            const remaining = collisionQueue.filter((_, i) => i !== idx);
+            setCollisionQueue(remaining);
+            setReschedulingIndex(null);
+            if (remaining.length === 0) {
+                onHabitCreated();
+            }
+        } catch (err) {
+            if (err instanceof ScheduleCollisionError) {
+                setCollisionQueue((prev) =>
+                    prev.map((entry, i) =>
+                        i === idx ? { ...entry, slot: slotToSave, message: err.message } : entry
+                    )
+                );
+            } else {
+                setError((err as Error).message);
+            }
+        } finally {
+            setResolvingCollision(false);
+        }
+    };
+
+    const handleDismissCollision = (idx: number) => {
+        const remaining = collisionQueue.filter((_, i) => i !== idx);
+        setCollisionQueue(remaining);
+        setReschedulingIndex(null);
+        if (remaining.length === 0) {
+            onHabitCreated();
         }
     };
 
@@ -241,6 +336,128 @@ export const HabitForm = ({ categories, onHabitCreated, onCategoryCreated }: Hab
             {scheduleWarning && (
                 <div className="p-3 mb-4 text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl">
                     {scheduleWarning}
+                </div>
+            )}
+
+            {/* Interactive Schedule Collision Resolution Cards */}
+            {collisionQueue.length > 0 && (
+                <div className="mb-4 space-y-2.5">
+                    {collisionQueue.map((item, idx) => {
+                        const isEditingThis = reschedulingIndex === idx;
+                        return (
+                            <div
+                                key={`${item.habitId}-${item.slot.day_of_week}-${idx}`}
+                                className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-900/35 border border-amber-300 dark:border-amber-700 text-xs text-amber-950 dark:text-amber-100 space-y-2.5"
+                            >
+                                <div className="flex items-start justify-between gap-2">
+                                    <div>
+                                        <p className="font-bold text-amber-900 dark:text-amber-200">
+                                            Schedule Collision Detected ({item.habitName})
+                                        </p>
+                                        <p className="mt-0.5 text-amber-800 dark:text-amber-200/90">
+                                            {item.message} Would you like to reschedule or keep it?
+                                        </p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDismissCollision(idx)}
+                                        className="text-amber-700 dark:text-amber-300 hover:underline shrink-0"
+                                    >
+                                        Skip slot
+                                    </button>
+                                </div>
+
+                                {isEditingThis ? (
+                                    <div className="flex flex-wrap items-end gap-2 pt-1">
+                                        <div>
+                                            <label className="block text-[11px] font-semibold mb-1">
+                                                New Start ({item.slot.day_of_week})
+                                            </label>
+                                            <input
+                                                type="time"
+                                                value={editStartTime}
+                                                onChange={(e) => setEditStartTime(e.target.value)}
+                                                className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-gray-800 border border-amber-300 dark:border-amber-700 text-gray-900 dark:text-white"
+                                            />
+                                        </div>
+
+                                        {item.slot.end_time ? (
+                                            <div>
+                                                <label className="block text-[11px] font-semibold mb-1">
+                                                    New End
+                                                </label>
+                                                <input
+                                                    type="time"
+                                                    value={editEndTime}
+                                                    onChange={(e) => setEditEndTime(e.target.value)}
+                                                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-gray-800 border border-amber-300 dark:border-amber-700 text-gray-900 dark:text-white"
+                                                />
+                                            </div>
+                                        ) : (
+                                            <div>
+                                                <label className="block text-[11px] font-semibold mb-1">
+                                                    Duration (mins)
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    min={1}
+                                                    max={1439}
+                                                    value={editDuration}
+                                                    onChange={(e) => setEditDuration(Number(e.target.value))}
+                                                    className="w-24 px-2.5 py-1.5 rounded-lg bg-white dark:bg-gray-800 border border-amber-300 dark:border-amber-700 text-gray-900 dark:text-white"
+                                                />
+                                            </div>
+                                        )}
+
+                                        <button
+                                            type="button"
+                                            disabled={resolvingCollision}
+                                            onClick={() =>
+                                                handleResolveCollision(idx, false, {
+                                                    ...item.slot,
+                                                    start_time: editStartTime,
+                                                    end_time: item.slot.end_time ? editEndTime : null,
+                                                    duration_minutes: item.slot.end_time
+                                                        ? null
+                                                        : editDuration,
+                                                })
+                                            }
+                                            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                                        >
+                                            {resolvingCollision ? 'Saving...' : 'Save New Time'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={resolvingCollision}
+                                            onClick={() => setReschedulingIndex(null)}
+                                            className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 font-medium"
+                                        >
+                                            Cancel
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-center justify-end gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={resolvingCollision}
+                                            onClick={() => startRescheduleCollision(idx)}
+                                            className="px-3 py-1.5 rounded-lg border border-amber-400 dark:border-amber-600 text-amber-900 dark:text-amber-100 hover:bg-amber-100 dark:hover:bg-amber-900/50 font-semibold"
+                                        >
+                                            Reschedule
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={resolvingCollision}
+                                            onClick={() => handleResolveCollision(idx, true)}
+                                            className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+                                        >
+                                            {resolvingCollision ? 'Saving...' : 'Keep Anyway'}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
                 </div>
             )}
 

@@ -7,6 +7,19 @@ import type { AIScheduleNudgeResponse } from '../types';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
+export const extractApiErrorMessage = (errData: any, fallback: string): string => {
+    const detail = errData?.detail;
+    if (!detail) return fallback;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+        return detail[0]?.msg || fallback;
+    }
+    if (typeof detail === 'object' && typeof detail.message === 'string') {
+        return detail.message;
+    }
+    return fallback;
+};
+
 // Helper function to get authorization Headers
 export const getAuthHeaders = (): HeadersInit => {
     const token = localStorage.getItem('access_token');

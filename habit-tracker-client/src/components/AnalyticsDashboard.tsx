@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import type { HabitAnalyticsResponse } from '../types';
 import { getHabitAnalytics } from '../services/api';
 
@@ -42,6 +42,13 @@ const parseLocalDate = (isoDate: string) => {
     return new Date(y, (m || 1) - 1, d || 1);
 };
 
+const formatShortTime = (timeStr?: string | null) => {
+    if (!timeStr) return '';
+    return timeStr.slice(0, 5);
+};
+
+type MissedSkippedFilter = 'ALL' | 'AUTO_SKIPPED' | 'MISSED' | 'MANUAL_SKIP';
+
 export const AnalyticsDashboard = () => {
     const [days, setDays] = useState<number>(30);
     const [analytics, setAnalytics] = useState<HabitAnalyticsResponse | null>(null);
@@ -49,6 +56,9 @@ export const AnalyticsDashboard = () => {
     const [error, setError] = useState<string | null>(null);
     const [selectedDate, setSelectedDate] = useState<string | null>(null);
     const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+    const [showMissedSkipped, setShowMissedSkipped] = useState<boolean>(false);
+    const [missedSkippedFilter, setMissedSkippedFilter] = useState<MissedSkippedFilter>('ALL');
+    const missedSkippedSectionRef = useRef<HTMLDivElement | null>(null);
 
     const loadAnalytics = useCallback(async () => {
         try {
@@ -99,6 +109,41 @@ export const AnalyticsDashboard = () => {
         if (selectedCategory === 'ALL') return analytics.habit_streaks;
         return analytics.habit_streaks.filter((h) => h.category_name === selectedCategory);
     }, [analytics, selectedCategory]);
+
+    const missedSkippedItems = useMemo(
+        () => analytics?.missed_skipped_occurrences || [],
+        [analytics]
+    );
+
+    const autoSkippedCount = useMemo(
+        () => missedSkippedItems.filter((item) => item.is_auto_skipped).length,
+        [missedSkippedItems]
+    );
+
+    const filteredMissedSkipped = useMemo(() => {
+        switch (missedSkippedFilter) {
+            case 'AUTO_SKIPPED':
+                return missedSkippedItems.filter((item) => item.is_auto_skipped);
+            case 'MISSED':
+                return missedSkippedItems.filter((item) => item.status === 'Not Done');
+            case 'MANUAL_SKIP':
+                return missedSkippedItems.filter(
+                    (item) => item.status === 'Skipped' && !item.is_auto_skipped
+                );
+            default:
+                return missedSkippedItems;
+        }
+    }, [missedSkippedItems, missedSkippedFilter]);
+
+    const handleOpenMissedSkipped = () => {
+        setShowMissedSkipped(true);
+        requestAnimationFrame(() => {
+            missedSkippedSectionRef.current?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'start',
+            });
+        });
+    };
 
     return (
         <div className="space-y-6 pb-8">
@@ -298,10 +343,23 @@ export const AnalyticsDashboard = () => {
                                 </p>
                             </div>
 
-                            <div className="p-4 rounded-2xl bg-gray-50/90 dark:bg-[#1e2028] border border-gray-200/70 dark:border-white/[0.07]">
-                                <p className="text-[11px] font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                                    Missed / Skipped
-                                </p>
+                            {/* Interactive Missed / Skipped Card */}
+                            <button
+                                type="button"
+                                onClick={handleOpenMissedSkipped}
+                                className={`text-left p-4 rounded-2xl bg-gray-50/90 dark:bg-[#1e2028] border transition-all group cursor-pointer focus:outline-none ${showMissedSkipped
+                                    ? 'border-rose-400/70 dark:border-rose-400/50 ring-2 ring-rose-500/15'
+                                    : 'border-gray-200/70 dark:border-white/[0.07] hover:border-rose-300 dark:hover:border-rose-400/40 hover:bg-rose-50/30 dark:hover:bg-rose-500/4'
+                                    }`}
+                            >
+                                <div className="flex items-center justify-between gap-1">
+                                    <p className="text-[11px] font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                                        Missed / Skipped
+                                    </p>
+                                    <span className="text-[10px] font-semibold text-rose-600/80 dark:text-rose-400/80 group-hover:translate-x-0.5 transition-transform">
+                                        Inspect →
+                                    </span>
+                                </div>
                                 <p className="text-2xl font-extrabold text-gray-900 dark:text-white mt-1">
                                     {analytics.summary.total_missed}{' '}
                                     <span className="text-sm font-normal text-gray-400 dark:text-slate-500">
@@ -309,9 +367,11 @@ export const AnalyticsDashboard = () => {
                                     </span>
                                 </p>
                                 <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-0.5">
-                                    Last {analytics.days} days
+                                    {autoSkippedCount > 0
+                                        ? `${autoSkippedCount} auto-skipped • Tap to view`
+                                        : `Last ${analytics.days} days • Tap to view`}
                                 </p>
-                            </div>
+                            </button>
                         </div>
 
                         {/* Interactive Daily Completion Trend Bars */}
@@ -370,6 +430,136 @@ export const AnalyticsDashboard = () => {
                     </>
                 ) : null}
             </div>
+
+            {/* EXPANDABLE MISSED & SKIPPED OCCURRENCES INSPECTOR */}
+            {analytics && showMissedSkipped && (
+                <div
+                    ref={missedSkippedSectionRef}
+                    className="rounded-3xl bg-white dark:bg-[#16171d] border border-rose-200/80 dark:border-rose-500/25 p-5 shadow-sm transition-colors"
+                >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                        <div>
+                            <div className="flex items-center gap-2">
+                                <h3 className="text-base sm:text-lg font-bold text-gray-900 dark:text-white tracking-tight">
+                                    Missed &amp; Skipped Occurrences
+                                </h3>
+                                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-500/12 text-rose-600 dark:text-rose-400">
+                                    {missedSkippedItems.length}
+                                </span>
+                            </div>
+                            <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                                Occurrences marked Not Done or Skipped over the last {analytics.days} days
+                            </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1 bg-gray-100 dark:bg-white/6 p-1 rounded-full overflow-x-auto">
+                                {[
+                                    { key: 'ALL', label: `All (${missedSkippedItems.length})` },
+                                    { key: 'AUTO_SKIPPED', label: `Auto-skipped (${autoSkippedCount})` },
+                                    { key: 'MISSED', label: `Missed (${analytics.summary.total_missed})` },
+                                    {
+                                        key: 'MANUAL_SKIP',
+                                        label: `Manual Skip (${Math.max(
+                                            0,
+                                            analytics.summary.total_skipped - autoSkippedCount
+                                        )})`,
+                                    },
+                                ].map((tab) => (
+                                    <button
+                                        key={tab.key}
+                                        type="button"
+                                        onClick={() => setMissedSkippedFilter(tab.key as MissedSkippedFilter)}
+                                        className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${missedSkippedFilter === tab.key
+                                            ? 'bg-rose-600 dark:bg-rose-500 text-white'
+                                            : 'text-gray-600 dark:text-slate-400 hover:text-gray-900 dark:hover:text-white'
+                                            }`}
+                                    >
+                                        {tab.label}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => setShowMissedSkipped(false)}
+                                aria-label="Close missed and skipped occurrences"
+                                className="p-2 rounded-xl text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-white/10 transition-colors shrink-0"
+                            >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+
+                    {filteredMissedSkipped.length === 0 ? (
+                        <p className="text-sm text-gray-500 dark:text-slate-400 py-8 text-center">
+                            No occurrences match this filter in the selected {analytics.days}-day window.
+                        </p>
+                    ) : (
+                        <ul className="space-y-2.5">
+                            {filteredMissedSkipped.map((item) => {
+                                const timeWindow =
+                                    item.start_time && item.end_time
+                                        ? `${formatShortTime(item.start_time)} – ${formatShortTime(item.end_time)}`
+                                        : item.start_time
+                                            ? formatShortTime(item.start_time)
+                                            : null;
+
+                                return (
+                                    <li
+                                        key={item.occurrence_id}
+                                        className="p-3.5 rounded-2xl bg-gray-50/90 dark:bg-[#1e2028] border border-gray-200/70 dark:border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                                    >
+                                        <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <p className="font-semibold text-sm text-gray-900 dark:text-white truncate">
+                                                    {item.habit_name}
+                                                </p>
+
+                                                {item.is_auto_skipped ? (
+                                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                                                        Auto-skipped
+                                                    </span>
+                                                ) : item.status === 'Not Done' ? (
+                                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/25">
+                                                        Missed
+                                                    </span>
+                                                ) : (
+                                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/25">
+                                                        Skipped
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500 dark:text-slate-400">
+                                                <span className="font-medium text-gray-700 dark:text-slate-300">
+                                                    {item.occurrence_date}
+                                                </span>
+                                                {timeWindow && (
+                                                    <>
+                                                        <span className="text-gray-300 dark:text-white/20">•</span>
+                                                        <span>{timeWindow}</span>
+                                                    </>
+                                                )}
+                                                <span className="text-gray-300 dark:text-white/20">•</span>
+                                                <span>{item.category_name}</span>
+                                            </div>
+                                        </div>
+
+                                        {item.reason && (
+                                            <p className="text-[11px] text-gray-500 dark:text-slate-400 sm:text-right shrink-0">
+                                                {item.reason}
+                                            </p>
+                                        )}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
+                </div>
+            )}
 
             {/* HABIT CARDS & CATEGORY BREAKDOWN */}
             {analytics && (

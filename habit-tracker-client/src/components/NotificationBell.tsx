@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
     clearAllNotifications,
@@ -15,6 +15,11 @@ interface NotificationBellProps {
     align?: 'left' | 'right';
 }
 
+interface DesktopCoords {
+    top: number;
+    left: number;
+}
+
 export const NotificationBell: React.FC<NotificationBellProps> = ({
     onNavigate,
     align = 'right',
@@ -25,7 +30,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     const [isMobile, setIsMobile] = useState<boolean>(() =>
         typeof window !== 'undefined' ? window.innerWidth < 768 : false
     );
-    const containerRef = useRef<HTMLDivElement | null>(null);
+    const [desktopCoords, setDesktopCoords] = useState<DesktopCoords>({ top: 64, left: 24 });
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
     const panelRef = useRef<HTMLDivElement | null>(null);
 
     const loadNotifications = async () => {
@@ -38,11 +44,33 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         }
     };
 
+    const updateDesktopCoords = useCallback(() => {
+        if (!triggerRef.current || typeof window === 'undefined') return;
+        const rect = triggerRef.current.getBoundingClientRect();
+        const panelWidth = 390;
+        const margin = 12;
+
+        let computedLeft = align === 'left' ? rect.left : rect.right - panelWidth;
+        computedLeft = Math.max(
+            margin,
+            Math.min(computedLeft, window.innerWidth - panelWidth - margin)
+        );
+
+        const computedTop = Math.min(rect.bottom + 10, window.innerHeight - 200);
+        setDesktopCoords({ top: computedTop, left: computedLeft });
+    }, [align]);
+
     useEffect(() => {
-        const handleResize = () => setIsMobile(window.innerWidth < 768);
+        const handleResize = () => {
+            const mobile = window.innerWidth < 768;
+            setIsMobile(mobile);
+            if (!mobile && isOpen) {
+                updateDesktopCoords();
+            }
+        };
         window.addEventListener('resize', handleResize);
         return () => window.removeEventListener('resize', handleResize);
-    }, []);
+    }, [isOpen, updateDesktopCoords]);
 
     useEffect(() => {
         loadNotifications();
@@ -62,7 +90,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
             const target = event.target as Node;
-            const clickedInsideTrigger = containerRef.current?.contains(target);
+            const clickedInsideTrigger = triggerRef.current?.contains(target);
             const clickedInsidePanel = panelRef.current?.contains(target);
             if (!clickedInsideTrigger && !clickedInsidePanel) {
                 setIsOpen(false);
@@ -70,9 +98,16 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         };
         if (isOpen) {
             document.addEventListener('mousedown', handleClickOutside);
+            if (!isMobile) {
+                updateDesktopCoords();
+                window.addEventListener('scroll', updateDesktopCoords, true);
+            }
         }
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [isOpen]);
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+            window.removeEventListener('scroll', updateDesktopCoords, true);
+        };
+    }, [isOpen, isMobile, updateDesktopCoords]);
 
     useEffect(() => {
         if (isOpen && isMobile) {
@@ -187,11 +222,19 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     const panelContent = (
         <div
             ref={panelRef}
+            style={
+                isMobile
+                    ? undefined
+                    : {
+                        position: 'fixed',
+                        top: `${desktopCoords.top}px`,
+                        left: `${desktopCoords.left}px`,
+                    }
+            }
             className={
                 isMobile
-                    ? 'fixed inset-0 z-100 flex flex-col bg-white dark:bg-[#13151b] overflow-hidden'
-                    : `absolute ${align === 'left' ? 'left-0' : 'right-0'
-                    } mt-2.5 w-97.5 max-h-135 bg-white dark:bg-[#191b22] rounded-3xl border border-gray-200 dark:border-white/10 shadow-2xl z-50 flex flex-col overflow-hidden`
+                    ? 'fixed inset-0 z-120 flex flex-col bg-white dark:bg-[#13151b] overflow-hidden'
+                    : 'w-390px max-h-540px bg-white dark:bg-[#191b22] rounded-3xl border border-gray-200 dark:border-white/10 shadow-2xl z-120 flex flex-col overflow-hidden'
             }
         >
             {/* Header */}
@@ -377,12 +420,16 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     );
 
     return (
-        <div ref={containerRef} className="relative">
+        <div className="relative">
             {/* Neumorphic Bell Trigger */}
             <button
+                ref={triggerRef}
                 type="button"
                 onClick={() => {
                     const next = !isOpen;
+                    if (next && !isMobile) {
+                        updateDesktopCoords();
+                    }
                     setIsOpen(next);
                     if (next) loadNotifications();
                 }}
@@ -405,7 +452,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
                 )}
             </button>
 
-            {isOpen && (isMobile ? createPortal(panelContent, document.body) : panelContent)}
+            {isOpen && createPortal(panelContent, document.body)}
         </div>
     );
 };

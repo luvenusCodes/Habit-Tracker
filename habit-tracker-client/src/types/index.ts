@@ -102,6 +102,20 @@ export interface CategoryBreakdownItem {
     rate: number;
 }
 
+export interface MissedSkippedOccurrenceItem {
+    occurrence_id: number;
+    habit_id: number;
+    habit_name: string;
+    category_name: string;
+    priority: 'Low' | 'Medium' | 'High';
+    occurrence_date: string;
+    start_time?: string | null;
+    end_time?: string | null;
+    status: 'Not Done' | 'Skipped';
+    reason?: string | null;
+    is_auto_skipped: boolean;
+}
+
 export interface HabitAnalyticsResponse {
     days: number;
     start_date: string;
@@ -119,6 +133,7 @@ export interface HabitAnalyticsResponse {
     daily_trend: DailyTrendPoint[];
     habit_streaks: HabitStreakItem[];
     category_breakdown: CategoryBreakdownItem[];
+    missed_skipped_occurrences?: MissedSkippedOccurrenceItem[];
 }
 
 export type DayOfWeek =

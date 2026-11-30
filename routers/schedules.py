@@ -110,6 +110,12 @@ class ScheduleCreate(BaseModel):
 class ScheduleStatusUpdate(BaseModel):
     status: Literal["Active", "Inactive"]
 
+class ScheduleTimingUpdate(BaseModel):
+    start_time: str
+    end_time: Optional[str] = None
+    duration_minutes: Optional[int] = None
+    allow_overlap: bool = False
+
 
 # Create Schedule
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -420,6 +426,155 @@ def update_schedule_status(
         raise HTTPException(
             status_code=500,
             detail="Unable to update schedule status right now. Please try again.",
+        )
+    finally:
+        if cursor:
+            cursor.close()
+        if connection and connection.is_connected():
+            connection.close()
+
+@router.patch("/{schedule_id}")
+def update_schedule_timing(
+    schedule_id: int,
+    timing_data: ScheduleTimingUpdate,
+    user_id: int = Depends(get_current_user_id),
+):
+    if timing_data.end_time and timing_data.duration_minutes is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide either end_time or duration_minutes, not both.",
+        )
+
+    if timing_data.duration_minutes is not None and timing_data.duration_minutes <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="duration_minutes must be greater than 0.",
+        )
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True, buffered=True)
+
+        cursor.execute(
+            """
+            SELECT s.schedule_id, s.habit_id, s.day_of_week, s.status
+            FROM habit_schedule s
+            JOIN habits h ON s.habit_id = h.habit_id
+            WHERE s.schedule_id = %s AND h.user_id = %s AND h.deleted_at IS NULL
+            """,
+            (schedule_id, user_id),
+        )
+        schedule_row = cursor.fetchone()
+        if not schedule_row:
+            raise HTTPException(status_code=404, detail="Schedule not found or unauthorized.")
+
+        if schedule_row["status"] == "Active" and not timing_data.allow_overlap:
+            new_start, new_end, new_window = _compute_interval(
+                timing_data.start_time,
+                timing_data.end_time,
+                timing_data.duration_minutes,
+            )
+
+            cursor.execute(
+                """
+                SELECT s.schedule_id, h.habit_name, s.start_time, s.end_time, s.duration_minutes
+                FROM habit_schedule s
+                JOIN habits h 0N s.habit_id = h.habit_id
+                WHERE h.user_id = %s
+                    AND h.deleted_at IS NULL
+                    AND s.status = 'Active'
+                    AND s.day_of_week = %s
+                    AND s.schedule_id != %s
+                """,
+                (user_id, schedule_row["day_of_week"], schedule_id),
+            )
+            existing_slots = cursor.fetchall()
+
+            conflicts: List[Dict[str, str]] = []
+            for slot in existing_slots:
+                ex_start_str = _format_time_str(slot.get("start_time")) or "00:00:00"
+                ex_end_str = _format_time_str(slot.get("end_time"))
+                ex_dur = slot.get("duration_minutes")
+                ex_start, ex_end, ex_window = _compute_interval(ex_start_str, ex_end_str, ex_dur)
+
+                if _intervals_collide(new_start, new_end, ex_start, ex_end):
+                    conflicts.append(
+                        {
+                            "habit_name": slot["habit_name"],
+                            "window": ex_window,
+                        }
+                    )
+
+            if conflicts:
+                conflict_summary = ",".join(
+                    f"{c['habit_name']} ({c['window']})" for c in conflicts
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "SCHEDULE_COLLISION",
+                        "message": (
+                            f"{schedule_row['day_of_week']} ({new_window}) overlaps or touches "
+                            f"{conflict_summary}."
+                        ),
+                        "day_of_week": schedule_row["day_of_week"],
+                        "conflicts": conflicts,
+                    },
+                )
+
+        cursor.execute(
+            """
+            UPDATE habit_schedule
+            SET start_time = %s, end_time = %s, duration_minutes = %s
+            WHERE schedule_id = %s
+            """,
+            (
+                timing_data.start_time,
+                timing_data.end_time,
+                timing_data.duration_minutes,
+                schedule_id,
+            ),
+        )
+
+        # Keep today's Pending occurrence (if any) aligned with the updated timing
+        today = date.today()
+        cursor.execute(
+            """
+            UPDATE habit_occurrences
+            SET start_time = %s, end_time = %s, duration_minutes =%s
+            WHERE schedule_id = %s
+                AND user_id = %s
+                AND occurrence_date = %s
+                AND status = 'Pending'
+            """,
+            (
+                timing_data.start_time,
+                timing_data.end_time,
+                timing_data.duration_minutes,
+                schedule_id,
+                user_id,
+                today,
+            ),
+        )
+
+        connection.commit()
+
+        return {
+            "message": f"{schedule_row['day_of_week']} schedule updated to {timing_data.start_time[:5]}.",
+            "schedule_id": schedule_id,
+        }
+
+    except HTTPException:
+        raise
+    except Exception:
+        if connection:
+            connection.rollback()
+        logger.exception("Unexpected error updating schedule timing schedule_id=%s", schedule_id)
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to update schedule timing right now.",
         )
     finally:
         if cursor:

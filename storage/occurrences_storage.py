@@ -709,9 +709,13 @@ def fetch_habit_analytics(user_id: int, days: int = 30) -> Dict[str, Any]:
                 o.habit_id,
                 o.habit_name_snapshot,
                 c.category_name AS live_category_name,
+                o.category_snapshot,
                 o.priority_snapshot,
                 o.occurrence_date,
+                o.start_time,
+                o.end_time,
                 o.status,
+                o.reason,
                 o.base_score,
                 o.final_score
             FROM habit_occurrences o
@@ -742,6 +746,31 @@ def fetch_habit_analytics(user_id: int, days: int = 30) -> Dict[str, Any]:
             if total_potential_points > 0
             else 0.0
         )
+
+        missed_skipped_occurrences: List[Dict[str, Any]] = []
+        for r in reversed(range_rows):
+            if r["status"] in ("Not Done", "Skipped"):
+                reason_text = (r.get("reason") or "").strip()
+                is_auto_skipped = bool(
+                    r["status"] == "Skipped" and "auto-skipped" in reason_text.lower()
+                )
+                missed_skipped_occurrences.append(
+                    {
+                        "occurrence_id": r["occurrence_id"],
+                        "habit_id": r["habit_id"],
+                        "habit_name": r["habit_name_snapshot"],
+                        "category_name": r.get("live_category_name")
+                        or r.get("category_snapshot")
+                        or "General",
+                        "priority": r.get("priority_snapshot") or "Medium",
+                        "occurrence_date": str(r["occurrence_date"]),
+                        "start_time": str(r["start_time"]) if r.get("start_time") is not None else None,
+                        "end_time": str(r["end_time"]) if r.get("end_time") is not None else None,
+                        "status": r["status"],
+                        "reason": reason_text or None,
+                        "is_auto_skipped": is_auto_skipped,
+                    }
+                )
 
         daily_map = {}
         for i in range(days):
@@ -919,6 +948,7 @@ def fetch_habit_analytics(user_id: int, days: int = 30) -> Dict[str, Any]:
             "daily_trend": daily_trend,
             "habit_streaks": habit_streaks,
             "category_breakdown": category_breakdown,
+            "missed_skipped_occurrences": missed_skipped_occurrences,
         }
 
     finally:

@@ -70,11 +70,19 @@ class UserRegister(BaseModel):
     username: str
     email: EmailStr
     password: str
+    accepted_terms: bool
 
     @field_validator("password")
     @classmethod
     def check_password_strength(cls, v: str) -> str:
         return validate_password_strength(v)
+
+    @field_validator("accepted_terms")
+    @classmethod
+    def check_terms_accepted(cls, v: bool) -> bool:
+        if not v:
+            raise ValueError("You must accept the Terms of Service and User Policy to register.")
+        return v
 
 
 class UserLogin(BaseModel):
@@ -84,6 +92,7 @@ class UserLogin(BaseModel):
 
 class GoogleAuthRequest(BaseModel):
     credential: str
+    accepted_terms: bool = True
 
 
 class SendOtpRequest(BaseModel):
@@ -108,6 +117,11 @@ class ResetPasswordRequest(BaseModel):
     @classmethod
     def check_new_password_strength(cls, v: str) -> str:
         return validate_password_strength(v)
+
+
+def _has_terms_accepted_column(cursor) -> bool:
+    cursor.execute("SHOW COLUMNS FROM users LIKE 'terms_accepted_at'")
+    return cursor.fetchone() is not None
 
 
 def cleanup_stale_otps(cursor) -> None:
@@ -189,6 +203,12 @@ def _generate_unique_username(cursor, base_name: str) -> str:
 # Register User
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register_user(user: UserRegister):
+    if not user.accepted_terms:
+        raise HTTPException(
+            status_code=400,
+            detail="You must accept the Terms of Service and User Policy to create an account.",
+        )
+
     connection = None
     cursor = None
     try:
@@ -203,10 +223,19 @@ def register_user(user: UserRegister):
             raise HTTPException(status_code=400, detail="Username or email already registered.")
 
         hashed_pw = hash_password(user.password)
-        cursor.execute(
-            "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
-            (user.username, user.email, hashed_pw),
-        )
+        if _has_terms_accepted_column(cursor):
+            cursor.execute(
+                """
+                INSERT INTO users (username, email, password_hash, terms_accepted_at)
+                VALUES (%s, %s, %s, NOW())
+                """,
+                (user.username, user.email, hashed_pw),
+            )
+        else:
+            cursor.execute(
+                "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
+                (user.username, user.email, hashed_pw),
+            )
         connection.commit()
 
         return {
@@ -341,6 +370,7 @@ def delete_me(current_user: dict = Depends(get_current_user)):
             INNER JOIN habits h ON hs.habit_id = h.habit_id
             WHERE h.user_id = %s
             """,
+            "DELETE FROM user_release_notifications WHERE user_id = %s",
             "DELETE FROM notifications WHERE user_id = %s",
             "DELETE FROM push_subscriptions WHERE user_id = %s",
             "DELETE FROM goals WHERE user_id = %s",
@@ -422,15 +452,29 @@ def google_auth(payload: GoogleAuthRequest):
                 )
                 connection.commit()
         else:
+            if not payload.accepted_terms:
+                raise HTTPException(
+                    status_code=400,
+                    detail="You must accept the Terms of Service and User Policy to register.",
+                )
             username = _generate_unique_username(cursor, display_name)
             random_pw_hash = hash_password(f"Ggl!{secrets.token_urlsafe(24)}9a")
-            cursor.execute(
-                """
-                INSERT INTO users (username, email, password_hash, avatar_url)
-                VALUES (%s, %s, %s, %s)
-                """,
-                (username, email, random_pw_hash, picture_url),
-            )
+            if _has_terms_accepted_column(cursor):
+                cursor.execute(
+                    """
+                    INSERT INTO users (username, email, password_hash, avatar_url, terms_accepted_at)
+                    VALUES (%s, %s, %s, %s, NOW())
+                    """,
+                    (username, email, random_pw_hash, picture_url),
+                )
+            else:
+                cursor.execute(
+                    """
+                    INSERT INTO users (username, email, password_hash, avatar_url)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (username, email, random_pw_hash, picture_url),
+                )
             user_id = cursor.lastrowid
             connection.commit()
 

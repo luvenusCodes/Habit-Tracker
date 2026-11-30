@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from routers import ai, auth, categories, goals, habits, notifications, occurrences, schedules, users
+from routers import ai, releases, auth, categories, goals, habits, notifications, occurrences, schedules, users
 from storage.connection import get_db_connection
 from storage.notifications_storage import evaluate_notifications_for_all_active_users
 
@@ -149,7 +149,7 @@ app.include_router(occurrences.router)
 app.include_router(goals.router)
 app.include_router(notifications.router)
 app.include_router(ai.router)
-
+app.include_router(releases.router)
 
 @app.get("/")
 def root():
